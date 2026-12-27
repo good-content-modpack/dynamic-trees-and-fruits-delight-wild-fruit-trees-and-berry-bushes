@@ -15,6 +15,7 @@ public abstract class PineappleHarvestMixin {
     @ModifyArg(method = "getHarvestResult", at = @At(value = "INVOKE",
         target = "Ldev/xkmc/l2harvester/api/HarvestResult;<init>(Lnet/minecraft/world/level/block/state/BlockState;Ljava/util/List;)V"), index = 0)
     private BlockState wildFruit$keepRosette(BlockState air) {
-        return ForagePlant.pineappleReset(((Block)(Object)this).defaultBlockState());
+        var state = ((Block)(Object)this).defaultBlockState();
+        return ForagePlant.of(state) == ForagePlant.PINEAPPLE ? ForagePlant.pineappleReset(state) : air;
     }
 }

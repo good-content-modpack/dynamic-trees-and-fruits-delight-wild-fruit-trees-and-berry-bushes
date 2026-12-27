@@ -1,5 +1,7 @@
 package com.goodcontent.wildfruittrees;
 
+import com.mojang.logging.LogUtils;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -11,11 +13,13 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BonemealableBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.StemBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
@@ -61,9 +65,41 @@ public enum ForagePlant {
         var index = new IdentityHashMap<Block, ForagePlant>();
         for (var plant : values()) for (var id : plant.ids) {
             var block = ForgeRegistries.BLOCKS.getValue(new ResourceLocation(id));
-            if (block != null && block != Blocks.AIR) index.put(block, plant);
+            if (block == null || block == Blocks.AIR) continue;
+            if (plant.supportsProvider(block)) index.put(block, plant);
+            else LogUtils.getLogger().warn("Leaving incompatible forage provider {} to native behavior ({})", id, plant);
         }
-        plants = index;
+        // Both sides of a harvest/regrowth swap must be admitted or neither should override native behavior.
+        keepCompletePair(index, BLUE, BLUE_STEM);
+        keepCompletePair(index, LICHEN, GRIMBERRY);
+        plants = Collections.unmodifiableMap(index);
+    }
+    private static void keepCompletePair(Map<Block, ForagePlant> index, ForagePlant ripe, ForagePlant empty) {
+        if (index.containsValue(ripe) == index.containsValue(empty)) return;
+        LogUtils.getLogger().warn("Leaving incomplete forage pair {} / {} to native behavior", ripe, empty);
+        index.values().removeIf(plant -> plant == ripe || plant == empty);
+    }
+    public boolean supportsProvider(Block block) {
+        var state = block.defaultBlockState();
+        var definition = block.getStateDefinition();
+        return switch (this) {
+            case LEMON -> block instanceof BonemealableBlock && state.hasProperty(DoublePlantBlock.HALF) && ages(block, "age", 4);
+            case PINEAPPLE, MULBERRY -> ages(block, "age", 4);
+            case FIRETHORN, BELLADONNA -> ages(block, "age", 3);
+            case COFFEE -> ages(block, "age", 2)
+                && (definition.getProperty("age1") == null || ages(block, "age1", 2));
+            case GLOW -> state.hasProperty(BlockStateProperties.BERRIES);
+            case TORCH -> definition.getProperty("has_torchberries") instanceof BooleanProperty;
+            case CHORUS -> ages(block, "age", 5);
+            case MELON, HAMI -> block instanceof StemBlock stem && stem.getFruit() != null
+                && stem.getFruit().getAttachedStem() != null;
+            default -> true;
+        };
+    }
+    private static boolean ages(Block block, String name, int maximum) {
+        if (!(block.getStateDefinition().getProperty(name) instanceof IntegerProperty age)) return false;
+        for (int i = 0; i <= maximum; i++) if (!age.getPossibleValues().contains(i)) return false;
+        return true;
     }
     public static ForagePlant of(BlockState state) { return plants.get(state.getBlock()); }
     public static boolean isAnchor(String id) {
@@ -102,13 +138,14 @@ public enum ForagePlant {
         };
     }
 
-    /** Return false only where native growth (notably the chorus branching phase) must run. */
+    /** Return false where native age advancement or branching must run. */
     public boolean tick(ServerLevel level, BlockPos pos, BlockState state, RandomSource random) {
         if (chance == 0 || this == CHORUS && age(state, "age") < 4) return false;
+        if ((this == MELON || this == HAMI) && state.getValue(StemBlock.AGE) < 7) return false;
         if (!regrowing(state) || !level.isAreaLoaded(pos, 1) || !level.getBlockState(pos).equals(state)) return true;
         double rate = this == MULBERRY && flag(state, "double") ? chance / 2 : chance;
         if (!ForgeHooks.onCropsGrowPre(level, pos, state, random.nextDouble() < rate)) return true;
-        if (!state.canSurvive(level, pos)) return true;
+        if (!level.isAreaLoaded(pos, 1) || level.getBlockState(pos) != state || !state.canSurvive(level, pos)) return true;
         if (this == MELON || this == HAMI) {
             MelonPatch.replenish(level, pos, state, random);
         } else if (this == LEMON) {
@@ -154,10 +191,10 @@ public enum ForagePlant {
             }
             default -> { return InteractionResult.PASS; }
         }
-        if (level.isClientSide) return InteractionResult.SUCCESS;
         var item = ForgeRegistries.ITEMS.getValue(new ResourceLocation(product));
-        if (item == null || next == state || level.getBlockState(pos) != state || !level.setBlockAndUpdate(pos, next))
-            return InteractionResult.FAIL;
+        if (item == null || item == Items.AIR || next == state || level.getBlockState(pos) != state) return InteractionResult.FAIL;
+        if (level.isClientSide) return InteractionResult.SUCCESS;
+        if (!level.setBlockAndUpdate(pos, next)) return InteractionResult.FAIL;
         Block.popResource(level, pos, new ItemStack(item, 1 + level.random.nextInt(max)));
         level.playSound(null, pos, SoundEvents.SWEET_BERRY_BUSH_PICK_BERRIES, SoundSource.BLOCKS, 1, 1);
         return InteractionResult.CONSUME;

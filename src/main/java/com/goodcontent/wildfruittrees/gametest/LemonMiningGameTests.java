@@ -154,7 +154,9 @@ public final class LemonMiningGameTests {
         h.assertTrue(level.getBlockState(pos).getValue(age(block)) == 4 && level.getBlockState(pos.above()).is(block),
             "Native lemon bonemeal growth changed");
         ForageGameChecks.picking(h, player, pos);
-        h.succeed();
+        level.setBlock(pos.above(), Blocks.GLOWSTONE.defaultBlockState(), 3);
+        h.startSequence().thenWaitUntil(() -> h.assertTrue(level.getRawBrightness(pos,0)>=9, "Native stem light settled"))
+                .thenExecute(() -> ForageGameChecks.youngAndRipeStems(h,pos)).thenSucceed();
     }
     /** Only resolved when the optional dependency is present. No optional types in outer signatures. */
     private static final class TConstructCases {

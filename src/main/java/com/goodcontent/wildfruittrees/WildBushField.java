@@ -14,14 +14,14 @@ import net.minecraftforge.registries.ForgeRegistries;
 
 /** Only invoked by normal configured-feature decoration; never scans or backfills chunks. */
 public final class WildBushField extends Feature<WildBushField.Config> {
-    public record Config(String block) implements FeatureConfiguration {
-        public static final Codec<Config> CODEC = Codec.STRING.fieldOf("block").xmap(Config::new, Config::block).codec();
+    public record Config(ResourceLocation block) implements FeatureConfiguration {
+        public static final Codec<Config> CODEC = ResourceLocation.CODEC.fieldOf("block").xmap(Config::new, Config::block).codec();
     }
     public static final DeferredRegister<Feature<?>> FEATURES = DeferredRegister.create(ForgeRegistries.FEATURES, WildFruitTrees.MOD_ID);
     static { FEATURES.register("bush_field", WildBushField::new); }
     public WildBushField() { super(Config.CODEC); }
     @Override public boolean place(FeaturePlaceContext<Config> context) {
-        var block = ForgeRegistries.BLOCKS.getValue(new ResourceLocation(context.config().block()));
+        var block = ForgeRegistries.BLOCKS.getValue(context.config().block());
         // Optional mod absent: no invalid registry-backed state in the datapack codec.
         if (block == null || block == Blocks.AIR) return false;
         var plant = ForagePlant.of(block.defaultBlockState());
@@ -59,7 +59,7 @@ public final class WildBushField extends Feature<WildBushField.Config> {
                 var top = state.setValue(net.minecraft.world.level.block.DoublePlantBlock.HALF,
                     net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
                 if (!level.setBlock(pos.above(), top, 2)) { level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2); continue; }
-            } else if (plant != null && plant.stem() && !MelonPatch.replenish(level, pos, state, random)) {
+            } else if (plant != null && plant.stem() && !MelonPatch.plantWildFruit(level, pos, state, random)) {
                 level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
                 continue;
             }

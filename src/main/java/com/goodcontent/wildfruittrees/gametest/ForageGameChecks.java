@@ -21,8 +21,14 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.level.BlockEvent;
+import net.minecraftforge.eventbus.api.Event;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.registries.ForgeRegistries;
 import java.util.Optional;
 
@@ -49,9 +55,17 @@ final class ForageGameChecks {
         level.setBlock(pos.above(), Blocks.AIR.defaultBlockState(), 2);
         level.setBlock(pos.below(), Blocks.SAND.defaultBlockState(), 2);
         var pineapple = WildBushes.mature(block("fruitsdelight:pineapple").defaultBlockState());
+        h.assertTrue(!ForagePlant.PINEAPPLE.supportsProvider(Blocks.STONE)
+            && !ForagePlant.PINEAPPLE.supportsProvider(Blocks.SWEET_BERRY_BUSH)
+            && ForagePlant.of(pineapple) == ForagePlant.PINEAPPLE, "Binding rejects missing/short age schemas and keeps the pinned pineapple");
         level.setBlock(pos, pineapple, 2);
         pickTwice(h, player, pos, pineapple, 2);
+        var fruitItem = ForgeRegistries.ITEMS.getValue(new ResourceLocation("fruitsdelight:pineapple"));
+        h.assertTrue(level.getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(1)).stream()
+                .filter(drop -> drop.getItem().is(fruitItem)).mapToInt(drop -> drop.getItem().getCount()).sum() == 2,
+            "Two accepted pineapple picks yield two actual items");
         automatedPineapple(h, pos, pineapple);
+        verifyCropCallbackReplacement(h, pos, pineapple);
         level.setBlock(pos.below(), Blocks.END_STONE.defaultBlockState(), 2);
         var chorus = Blocks.CHORUS_FLOWER.defaultBlockState().setValue(ChorusFlowerBlock.AGE, 5);
         level.setBlock(pos, chorus, 2);
@@ -97,6 +111,63 @@ final class ForageGameChecks {
                 && level.isEmptyBlock(pos), "Machine planted " + id);
         }
         h.assertTrue(!WildBushes.fixedPlant(Blocks.PUMPKIN_STEM.defaultBlockState()), "Pumpkin included");
+    }
+    static void youngAndRipeStems(GameTestHelper h, BlockPos pos) {
+        var level = h.getLevel();
+        var admitted = new LegacyRandomSource(1) {
+            @Override public int nextInt(int bound) { return 0; }
+            @Override public double nextDouble() { return 0; }
+        };
+        for (String fruit : new String[]{"minecraft:melon", "fruitsdelight:hamimelon"}) {
+            var melon = (StemGrownBlock) block(fruit);
+            var wild = melon == Blocks.MELON ? Blocks.GRASS_BLOCK : Blocks.SAND;
+            for (var ground : new Block[]{Blocks.FARMLAND, wild}) {
+                for (var square : BlockPos.betweenClosed(pos.offset(-1,0,-1), pos.offset(1,0,1))) {
+                    level.setBlock(square, Blocks.AIR.defaultBlockState(), 2);
+                    level.setBlock(square.below(), ground.defaultBlockState(), 2);
+                }
+                var young = melon.getStem().defaultBlockState().setValue(StemBlock.AGE, 0);
+                level.setBlock(pos, young, 2);
+                h.assertTrue(young.canSurvive(level,pos), "Young fixture stem needs a valid support: " + fruit + "/" + ground);
+                young.randomTick(level,pos,admitted);
+                h.assertTrue(level.getBlockState(pos) == young.setValue(StemBlock.AGE,1), "Young stem must use native age advancement");
+                var ripe = young.setValue(StemBlock.AGE,7);
+                level.setBlock(pos,ripe,2);
+                if (ground == Blocks.FARMLAND) h.assertTrue(!com.goodcontent.wildfruittrees.MelonPatch.plantWildFruit(level,pos,ripe,admitted),
+                        "The field generation path must not use farmland sites");
+                ripe.randomTick(level,pos,admitted);
+                var attached = level.getBlockState(pos);
+                h.assertTrue(attached.is(melon.getAttachedStem()), "Age-seven stem must attach on compatible soil: " + fruit + "/" + ground);
+                var product = pos.relative(attached.getValue(AttachedStemBlock.FACING));
+                h.assertTrue(level.getBlockState(product).is(melon) && level.getBlockState(product.below()).is(ground),
+                        "The attached native fruit occupies the expected soil");
+            }
+        }
+    }
+
+    public static final class GrowthReplacement {
+        private final ServerLevel level;
+        private final BlockPos pos;
+        private int attempts;
+        GrowthReplacement(ServerLevel level, BlockPos pos) { this.level = level; this.pos = pos; }
+        @SubscribeEvent public void replace(BlockEvent.CropGrowEvent.Pre event) {
+            if (event.getLevel() != level || !event.getPos().equals(pos)) return;
+            attempts++;
+            level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+            event.setResult(Event.Result.ALLOW);
+        }
+    }
+    private static void verifyCropCallbackReplacement(GameTestHelper h, BlockPos pos, BlockState ripe) {
+        var level = h.getLevel();
+        var young = ForagePlant.pineappleReset(ripe);
+        level.setBlockAndUpdate(pos, young);
+        var hook = new GrowthReplacement(level, pos);
+        MinecraftForge.EVENT_BUS.register(hook);
+        try {
+            ForagePlant.PINEAPPLE.tick(level, pos, young, GROW);
+            h.assertTrue(hook.attempts == 1 && level.getBlockState(pos).is(Blocks.STONE),
+                "Accepted Forge crop callback replacement must not resurrect the old pineapple");
+        } finally { MinecraftForge.EVENT_BUS.unregister(hook); }
     }
     /** Fruits Delight and its embedded L2 API are runtime dependencies only. */
     private static void automatedPineapple(GameTestHelper h, BlockPos pos, BlockState ripe) {
@@ -204,7 +275,7 @@ final class ForageGameChecks {
             }
             h.assertTrue(new WildBushField().place(new FeaturePlaceContext<>(Optional.empty(), region,
                 h.getLevel().getChunkSource().getGenerator(), new RarityGameTests.Rolls(217, false, 8, 0), origin,
-                new WildBushField.Config(id))), "Failed native field: " + id);
+                new WildBushField.Config(new ResourceLocation(id)))), "Failed native field: " + id);
             int count = 0;
             for (var p : BlockPos.betweenClosed(origin.offset(-23,0,-23), origin.offset(23,0,23))) {
                 var state = region.getBlockState(p);

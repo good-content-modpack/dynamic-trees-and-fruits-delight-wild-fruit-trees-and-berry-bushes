@@ -23,6 +23,15 @@ public final class MelonPatch {
     }
 
     public static boolean replenish(LevelAccessor level, BlockPos pos, BlockState state, RandomSource random) {
+        return placeFruit(level, pos, state, random, false);
+    }
+
+    public static boolean plantWildFruit(LevelAccessor level, BlockPos pos, BlockState state, RandomSource random) {
+        return placeFruit(level, pos, state, random, true);
+    }
+
+    private static boolean placeFruit(LevelAccessor level, BlockPos pos, BlockState state, RandomSource random, boolean wildOnly) {
+        if (state.getValue(StemBlock.AGE) != 7) return false;
         var fruit = ((StemBlock)state.getBlock()).getFruit();
         int start = random.nextInt(4);
         for (int turn = 0; turn < 4; turn++) {
@@ -32,7 +41,10 @@ public final class MelonPatch {
             // farther than writes, so hasChunkAt alone is not a decoration boundary.
             if (level instanceof WorldGenRegion region && (Math.abs((target.getX() >> 4) - region.getCenter().x) > 1
                     || Math.abs((target.getZ() >> 4) - region.getCenter().z) > 1)) continue;
-            if (!level.hasChunkAt(target) || !level.isEmptyBlock(target) || !soil(state, level.getBlockState(target.below()))) continue;
+            if (!level.hasChunkAt(target) || !level.isEmptyBlock(target)) continue;
+            var below = level.getBlockState(target.below());
+            if (!soil(state, below) && (wildOnly || !(below.is(Blocks.FARMLAND)
+                    || below.canSustainPlant(level, target.below(), Direction.UP, fruit)))) continue;
             var attached = fruit.getAttachedStem().defaultBlockState().setValue(AttachedStemBlock.FACING, direction);
             if (!level.setBlock(target, fruit.defaultBlockState(), Block.UPDATE_CLIENTS)) return false;
             if (level.getBlockState(pos) == state && level.setBlock(pos, attached, Block.UPDATE_CLIENTS)) return true;

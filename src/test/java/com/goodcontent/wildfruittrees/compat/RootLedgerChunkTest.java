@@ -1,0 +1,49 @@
+package com.goodcontent.wildfruittrees.compat;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.goodcontent.wildfruittrees.WildFruitPolicy;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import org.junit.jupiter.api.Test;
+
+final class RootLedgerChunkTest {
+    @Test void createConvertAndDeleteShareARebuiltChunkIndexWithoutCrossingTheBoundary() {
+        var ledger = new RootLedger();
+        var left = new BlockPos(-1, 45, -16);
+        var right = new BlockPos(0, 45, -16);
+        var first = new RootLedger.Record(WildFruitPolicy.SAGUARO, WildFruitPolicy.SAGUARO, 42);
+        var second = new RootLedger.Record(WildFruitPolicy.SAGUARO, WildFruitPolicy.MEGA_CACTUS, 24);
+        ledger.putRecord(left, first);
+        ledger.putRecord(right, second);
+        first.lastTick = second.lastTick = 50;
+        ledger.suspendChunk(-1, -1);
+        assertEquals(Long.MIN_VALUE, first.lastTick);
+        assertEquals(50, second.lastTick);
+        assertEquals(List.of(), ledger.inheritedInChunk(-1, -1).orElseThrow());
+        assertEquals(List.of(right), ledger.inheritedInChunk(0, -1).orElseThrow());
+
+        ledger.putRecord(left, new RootLedger.Record(WildFruitPolicy.SAGUARO, WildFruitPolicy.MEGA_CACTUS, 0));
+        assertSame(second, ledger.removeRecord(right));
+        assertNull(ledger.recordAt(right));
+        assertEquals(List.of(left), ledger.inheritedInChunk(-1, -1).orElseThrow());
+        assertEquals(List.of(), ledger.inheritedInChunk(0, -1).orElseThrow());
+        var nbt = ledger.save(new CompoundTag());
+        assertEquals(RootLedger.SCHEMA, nbt.getInt("schema"));
+        var rebuilt = RootLedger.load(nbt);
+        assertEquals(nbt, rebuilt.save(new CompoundTag()));
+        assertEquals(List.of(left), rebuilt.inheritedInChunk(-1, -1).orElseThrow());
+        assertEquals(List.of(), rebuilt.inheritedInChunk(0, -1).orElseThrow());
+    }
+
+    @Test void unreadableProvenanceIsUnknownRatherThanAnAuthoritativeEmptyChunk() {
+        assertEquals(List.of(), new RootLedger().inheritedInChunk(3, 7).orElseThrow());
+        var future = new CompoundTag(); future.putInt("schema", RootLedger.SCHEMA + 1);
+        var unreadable = RootLedger.load(future);
+        assertTrue(unreadable.inheritedInChunk(3, 7).isEmpty());
+        unreadable.suspendChunk(3, 7);
+        assertFalse(unreadable.isDirty());
+        assertEquals(future, unreadable.save(new CompoundTag()));
+    }
+}

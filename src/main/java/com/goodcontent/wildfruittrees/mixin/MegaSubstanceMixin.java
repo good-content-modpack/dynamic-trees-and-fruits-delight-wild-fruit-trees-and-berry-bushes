@@ -16,7 +16,7 @@ public abstract class MegaSubstanceMixin {
     @Redirect(method = "apply", at = @At(value = "INVOKE", target = "Lcom/ferreusveritas/dynamictrees/tree/species/Species;placeRootyDirtBlock(Lnet/minecraft/world/level/LevelAccessor;Lnet/minecraft/core/BlockPos;I)Z"))
     private boolean wildFruit$inherit(Species target, LevelAccessor level, BlockPos root, int fertility) {
         boolean saguaro = level instanceof ServerLevel server && WildFruitPolicy.SAGUARO.equals(RootLedger.speciesAt(server, root));
-        if (saguaro && level instanceof ServerLevel server) RootLedger.get(server).requireSupported();
+        if (saguaro && level instanceof ServerLevel server && !RootLedger.get(server).supported()) return false;
         boolean result = target.placeRootyDirtBlock(level, root, fertility);
         if (result && saguaro && level instanceof ServerLevel server) RootLedger.get(server).converted(server, root);
         return result;

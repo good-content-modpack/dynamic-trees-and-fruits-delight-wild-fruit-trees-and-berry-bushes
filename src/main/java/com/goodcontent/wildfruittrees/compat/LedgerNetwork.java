@@ -50,9 +50,11 @@ public final class LedgerNetwork {
     }
     public static void initialize() {}
     private static List<Snapshot> snapshots(ServerLevel level, int x, int z) {
-        var ledger = RootLedger.get(level);
+        var provenance = RootLedger.get(level).inheritedInChunk(x, z);
+        // Unreadable data cannot authorize a reset to empty on watch or after a change.
+        if (provenance.isEmpty()) return List.of();
         // Validate loaded roots before advertising them; historical unmarked mega roots are never inferred.
-        var roots = ledger.inheritedInChunk(x, z).stream()
+        var roots = provenance.get().stream()
             .filter(root -> RootLedger.inherited(level, root, RootLedger.speciesAt(level, root))).toList();
         var packets = new java.util.ArrayList<Snapshot>();
         // Empty snapshots still clear stale client provenance. Page dense chunks rather than sending

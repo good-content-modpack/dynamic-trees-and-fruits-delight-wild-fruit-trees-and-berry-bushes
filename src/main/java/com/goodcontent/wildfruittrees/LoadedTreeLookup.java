@@ -83,6 +83,9 @@ public final class LoadedTreeLookup {
     private static boolean protectedIdentity(Level level, BlockPos root, Species species) {
         String id = species.getRegistryName().toString();
         return WildFruitPolicy.fixedTree(id)
+            // Do not claim provenance on an unreadable ledger, but retain protection until it is repaired.
+            || WildFruitPolicy.MEGA_CACTUS.equals(id) && level instanceof net.minecraft.server.level.ServerLevel server
+                && !com.goodcontent.wildfruittrees.compat.RootLedger.get(server).supported()
             || com.goodcontent.wildfruittrees.compat.RootLedger.inherited(level, root, id);
     }
 }
