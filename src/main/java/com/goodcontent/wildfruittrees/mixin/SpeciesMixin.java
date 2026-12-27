@@ -2,6 +2,9 @@ package com.goodcontent.wildfruittrees.mixin;
 
 import com.goodcontent.wildfruittrees.WildFruitPolicy;
 import com.ferreusveritas.dynamictrees.tree.species.Species;
+import com.ferreusveritas.dynamictrees.worldgen.GenerationContext;
+import com.ferreusveritas.dynamictrees.util.SafeChunkBounds;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import com.ferreusveritas.dynamictrees.systems.SeedSaplingRecipe;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStack;
@@ -19,6 +22,19 @@ import java.util.Set;
 public abstract class SpeciesMixin {
     @Unique private String wildFruit$id() { return ((Species)(Object)this).getRegistryName().toString(); }
     @Unique private boolean wildFruit$protected() { return WildFruitPolicy.protectsSpecies(wildFruit$id()); }
+
+    // Keep template selection, canopy bounds and generation features on the same radius.
+    // Never enlarge the safe write area, move roots, reroll sites or resize existing trees.
+    @ModifyVariable(method = "generate", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    private GenerationContext wildFruit$landmark(GenerationContext context) {
+        if (context.safeBounds() == SafeChunkBounds.ANY || context.radius() >= 5) return context;
+        int radius = WildFruitPolicy.generationRadius(wildFruit$id(), context.radius());
+        if (radius == context.radius()) return context;
+        GenerationContext result = new GenerationContext(context.levelContext(), context.species(),
+            context.originPos(), context.rootPos(), context.biome(), context.facing(), radius, context.safeBounds());
+        if (context.secondChanceRegen()) result.secondChance();
+        return result;
+    }
 
     @Inject(method = "getSignalEnergy", at = @At("RETURN"), cancellable = true)
     private void wildFruit$energy(CallbackInfoReturnable<Float> cir) {

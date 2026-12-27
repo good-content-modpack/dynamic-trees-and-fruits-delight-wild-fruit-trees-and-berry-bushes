@@ -66,6 +66,16 @@ public final class WildFruitPolicy {
         var policy = policy(id);
         return policy == null ? null : policy.key();
     }
+    /** Only the thirteen core landmarks, not other protected stock or their wood families. */
+    public static String landmarkBark(String id) {
+        String key = speciesFruit(id);
+        return key != null && ENERGY.containsKey(key) ? key : null;
+    }
+
+    public static int generationRadius(String id, int radius) {
+        // Native JoCode tiers range from 2 to 8. Keep medium and larger rolls intact.
+        return radius < 5 && landmarkBark(id) != null ? 5 : radius;
+    }
     public static boolean protectsSpecies(String id) { return CRYSTAL.equals(id) || policy(id) != null; }
     /** Golden oak gets only propagation and mining protection, never growth, yield or placement changes. */
     public static boolean fixedTree(String id) { return GOLDEN_OAK.equals(id) || protectsSpecies(id); }
