@@ -4,6 +4,9 @@ build/
 run/
 run-gametest/
 run-verification/
+/logs/*.log
+/logs/*.log.gz
+/scripts/__pycache__/*.pyc
 .idea/
 *.iml
 .classpath
