@@ -173,7 +173,9 @@ public final class WildBushGameTests {
         var level = h.getLevel();
         var requested = h.absolutePos(new BlockPos(32, 2, 32));
         var chunk = new net.minecraft.world.level.ChunkPos(requested);
-        var origin = new BlockPos(chunk.getMiddleBlockX(), requested.getY(), chunk.getMiddleBlockZ());
+        // The template may be underground, below the bounded 48-block surface
+        // search. Author the entire platform above terrain in the disposable world.
+        var origin = new BlockPos(chunk.getMiddleBlockX(), level.getMaxBuildHeight() - 8, chunk.getMiddleBlockZ());
         for (int x = -24; x <= 24; x++) for (int z = -24; z <= 24; z++) {
             level.setBlock(origin.offset(x, -1, z), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
             for (int y = 0; y <= 5; y++) level.setBlock(origin.offset(x, y, z), Blocks.AIR.defaultBlockState(), 2);
@@ -181,6 +183,10 @@ public final class WildBushGameTests {
         var registry = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.CONFIGURED_FEATURE);
         var chunks = new java.util.ArrayList<net.minecraft.world.level.chunk.ChunkAccess>();
         for (int z = -1; z <= 1; z++) for (int x = -1; x <= 1; x++) chunks.add(level.getChunk(chunk.x + x, chunk.z + z));
+        // These are already FULL chunks. ServerLevel edits maintain the live
+        // heightmaps, not the decoration map consumed by WorldGenRegion.
+        for (var fixtureChunk : chunks) net.minecraft.world.level.levelgen.Heightmap.primeHeightmaps(
+                fixtureChunk, java.util.EnumSet.of(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG));
         // Exercise the native decoration write/read boundary, not just unrestricted ServerLevel placement.
         var region = new net.minecraft.server.level.WorldGenRegion(level, chunks, net.minecraft.world.level.chunk.ChunkStatus.FEATURES, 1);
         for (String id : new String[]{"minecraft:patch_berry_bush", "fruitsdelight:blueberry_bush", "fruitsdelight:cranberry_bush", "ars_nouveau:patch_berry", "regions_unexplored:patch_salmonberry_bush"}) {

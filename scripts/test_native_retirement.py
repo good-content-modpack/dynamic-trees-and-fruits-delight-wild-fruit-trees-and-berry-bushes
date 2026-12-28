@@ -45,7 +45,10 @@ class NativeRetirement(unittest.TestCase):
 
     def test_retired_entrypoints_fail_before_attempt_allocation_without_observer_or_reference_hardgates(self):
         build=(ROOT/'build.gradle.kts').read_text()
-        self.assertLess(build.index('require(retiredGrowthProperties.none'),build.index('Files.createDirectories(nativeAttempts)'))
+        expanded = build.index('val retiredPropertyNames = retiredGrowthProperties + retiredGrowthProperties.map')
+        guard = build.index('require(retiredPropertyNames.none { name -> project.hasProperty(name) || System.getProperty(name) != null })')
+        self.assertLess(expanded, guard)
+        self.assertLess(guard, build.index('Files.createDirectories(nativeAttempts)'))
         for flag in ['optionalGrowthCalibration','optionalGrowthCalibrationForms','growthFixtureVersion','growthFixtureScope',
                      'growthFixtureControl','growthDiagnostics','originalEventTrace','originalEventTraceScope','lightQueueProof']:
             self.assertIn('"'+flag+'"',build)
