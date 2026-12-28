@@ -4,6 +4,9 @@ import struct
 import sys
 import zipfile
 
+if not __debug__:
+    raise RuntimeError('Wild Fruit Trees validators require Python assertions; do not use -O or PYTHONOPTIMIZE')
+
 TARGET = 'net/hibiscus/naturespirit/blocks/CoconutBlock'
 MIXIN = 'com/goodcontent/wildfruittrees/mixin/CoconutFoodBlockMixin'
 INTERFACE = 'net/minecraft/world/level/block/BonemealableBlock'

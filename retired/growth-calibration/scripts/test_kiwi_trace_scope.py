@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class KiwiTraceScopeTest(unittest.TestCase):
+    @unittest.skipUnless((ROOT/'build.gradle.kts').is_file(), 'historical native Gradle project was not retained')
     def test_explicit_native_only_scope_and_unchanged_original_fixture(self):
         build = (ROOT/'build.gradle.kts').read_text()
         self.assertIn('originalEventTraceScopeValue in setOf("orange-v1", "kiwi-v1")', build)
@@ -25,7 +26,7 @@ class KiwiTraceScopeTest(unittest.TestCase):
         OriginalLightProbeTest().test_only_observation_statements_added_to_original_fixture()
 
     def test_distinct_dictionary_not_silent_orange_widening(self):
-        adapter = (ROOT/'src/nativeProbe/java/com/goodcontent/wildfruittrees/gametest/NativeStateCodes.java').read_text()
+        adapter = (ROOT/'nativeProbe/java/com/goodcontent/wildfruittrees/gametest/NativeStateCodes.java').read_text()
         self.assertIn('public static final String SCOPE = "original-orange-blocks-v1";', adapter)
         self.assertIn('private static final Set<String> NATIVE_KEYS = Set.of("dynamictrees:rooty_dirt", "dynamictrees:oak_branch", "dtfruitsdelight:orange_leaves");', adapter)
         self.assertIn('private static final Set<String> KIWI_KEYS = Set.of("dynamictrees:rooty_dirt", "dynamictrees:jungle_branch", "dtfruitsdelight:kiwi_leaves");', adapter)
@@ -41,7 +42,7 @@ class KiwiTraceScopeTest(unittest.TestCase):
         classes = out/'classes'
         classes.mkdir(parents=True)
         names = ['OriginalEventCompare.java', 'KiwiOriginalEventCompare.java', 'OrderedEventsSelfTest.java', 'KiwiCompletionReceiptSelfTest.java']
-        sources = [ROOT/'src/main/java/com/goodcontent/wildfruittrees/gametest/OrderedEvents.java', *[ROOT/'scripts'/n for n in names]]
+        sources = [ROOT/'java/OrderedEvents.java', *[ROOT/'scripts'/n for n in names]]
         p = subprocess.run(['javac', '--release', '17', '-d', str(classes), *map(str, sources)], capture_output=True, text=True, timeout=30)
         (out/'javac.log').write_text(p.stdout+p.stderr)
         self.assertEqual(0, p.returncode, p.stderr)

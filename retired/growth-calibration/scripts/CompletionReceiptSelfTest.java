@@ -6,7 +6,7 @@ import java.util.*;
 /** Synthetic correlation controls, explicitly not log authentication or native acceptance. */
 public final class CompletionReceiptSelfTest {
     public static void main(String[] args)throws Exception{
-        Path root=Path.of(args[0]).toAbsolutePath();Files.createDirectories(root);
+        Path root=Path.of(args[0]).toAbsolutePath().normalize();Files.createDirectories(root);
         Path attempt=root.resolve(UUID.randomUUID().toString());Files.createDirectory(attempt);
         Path events=attempt.resolve("original-events");Files.createDirectory(events);
         Properties p=OrderedEventsSelfTest.metadata();
@@ -32,6 +32,14 @@ public final class CompletionReceiptSelfTest {
         }
         Path positive=attempt.resolve("positive.log");Files.writeString(positive,"[INFO] "+receipt+"intervening aggregate lines\n[INFO] "+marker,StandardOpenOption.CREATE_NEW);
         OriginalEventCompare.completion(capture,trace,positive,OriginalEventCompare.hash(positive));
+        for(String key:List.of("traceScope","observedSpecies","dictScope")){
+            Properties wrong=new Properties();wrong.putAll(capture.metadata());wrong.setProperty(key,"foreign");
+            var altered=new OrderedEvents.Capture(wrong,capture.rows(),capture.count());
+            OrderedEventsSelfTest.rejects(()->OriginalEventCompare.completion(altered,trace,positive,OriginalEventCompare.hash(positive)));
+        }
+        Properties wrongBinding=new Properties();wrongBinding.putAll(p);wrongBinding.setProperty("observedSpecies","kiwi");
+        try(var out=Files.newOutputStream(attempt.resolve("original-events-bindings.properties"))){wrongBinding.store(out,"mismatched scope");}
+        OrderedEventsSelfTest.rejects(()->OriginalEventCompare.completion(capture,trace,positive,OriginalEventCompare.hash(positive)));
         OrderedEventsSelfTest.rejects(()->OriginalEventCompare.completion(capture,trace,positive,"0".repeat(64)));
         System.out.println("PASS receipt correlation positive + marker-only/wrong-path/wrong-SHA/duplicate-receipt/duplicate-marker/order/incomplete/count/pulse/log-SHA negatives; NOT authentication");
     }

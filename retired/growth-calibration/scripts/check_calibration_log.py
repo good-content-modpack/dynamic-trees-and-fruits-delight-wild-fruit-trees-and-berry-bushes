@@ -3,7 +3,10 @@ import argparse
 import json
 from pathlib import Path
 import re
+import sys
 
+# The retired log protocol still uses the active verifier's pure diagnostic classifier.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 from verify_artifact import classify_log
 
 NAMESPACE = 'better_wild_fruit_calibration'
@@ -63,7 +66,7 @@ def check(profile, text):
                 failures.append('Changed native structural/full-radius endpoint')
             samples[key] = int(pulse)
         if 'OPTIONAL_GROWTH_MEAN ' in line:
-            m = re.search(r'OPTIONAL_GROWTH_MEAN (\S+) meanPulses=([0-9.]+)\s*$', line)
+            m = re.search(r'OPTIONAL_GROWTH_MEAN (\S+) meanPulses=([0-9]+(?:\.[0-9]+)?)\s*$', line)
             if not m:
                 failures.append('Malformed per-form mean')
             else:

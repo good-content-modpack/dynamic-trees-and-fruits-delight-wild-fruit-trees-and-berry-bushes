@@ -41,7 +41,7 @@ public final class GrowthFixtureController {
     private Phase phase = Phase.PREPARE;
     private int index, pulses, radius, endpoint;
     private long start, admission = -1, previousTick = Long.MIN_VALUE;
-    private boolean terminal, failed, prepared, started;
+    private boolean terminal, failed, prepared, started, sampleStarted;
     private Outcome pending;
     private Throwable original;
 
@@ -77,6 +77,7 @@ public final class GrowthFixtureController {
             switch (phase) {
                 case PREPARE -> {
                     start = now; admission = -1; pulses = radius = endpoint = 0;
+                    sampleStarted = true;
                     prepared = true; // Cleanup is attempted even if prepare partially throws.
                     backend.prepare(sample());
                     phase = Phase.CHUNKS;
@@ -117,6 +118,8 @@ public final class GrowthFixtureController {
                     prepared = false;
                     backend.cleanup(sample());
                     emit(pending);
+                    sampleStarted = false;
+                    pending = null;
                     index++;
                     if (index % SAMPLES == 0) aggregate(species.get(index / SAMPLES - 1));
                     if (index == species.size() * SAMPLES) { finish(true); return; }
@@ -162,11 +165,12 @@ public final class GrowthFixtureController {
         int first = index;
         for (; index < species.size() * SAMPLES; index++) {
             try {
+                boolean attempted = index == first && sampleStarted;
                 emit(new Outcome(sample(), index == first ? status : Status.INCOMPLETE,
-                    pulses, radius, endpoint, start, admission, backend.tick(),
+                    attempted ? pulses : 0, attempted ? radius : 0, attempted ? endpoint : 0,
+                    attempted ? start : -1, attempted ? admission : -1, attempted ? backend.tick() : -1,
                     index == first ? failure.toString() : "NOT_MEASURED_AFTER_CONTAMINATION"));
             } catch (Throwable reporting) { remember(reporting); break; }
-            status = Status.INCOMPLETE; pulses = radius = endpoint = 0; admission = -1;
         }
         finish(false);
     }

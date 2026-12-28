@@ -150,16 +150,18 @@ def check_jar(archive):
     manifest = archive.read("META-INF/MANIFEST.MF").decode()
     assert "MixinConfigs: wild_fruit_trees.mixins.json" in manifest, "Missing Mixin manifest"
     refmap = json.loads(archive.read(REFMAP))
-    for name in ("FruitBlockMixin", "StaffMixin", "RecipeManagerMixin", "RootRemovalMixin", "CoconutFoodBlockMixin"):
+    mapped = {"FruitBlockMixin", "StaffMixin", "RecipeManagerMixin", "RootRemovalMixin", "CoconutFoodBlockMixin"}
+    for name in sorted(mapped):
         assert any(key.endswith("/" + name) and mapping for key, mapping in refmap["mappings"].items()), "Missing mapped target: " + name
     check_coconut_mapping(refmap, class_info(archive.read(COCONUT_MIXIN + '.class')))
     config = json.loads(archive.read("wild_fruit_trees.mixins.json"))
+    assert config.get("refmap") == REFMAP, "Mixin config does not select the verified refmap"
     assert config["required"] and config["injectors"]["defaultRequire"] == 1, "Fail-open injection policy"
     plugin = "com.goodcontent.wildfruittrees.compat.AddonMixins"
     assert config.get("plugin") == plugin and plugin.replace(".", "/") + ".class" in names, "Missing optional-addon mixin gating"
     required = {"MegaSubstanceMixin", "RootRemovalMixin", "StaticSpeciesSelectorMixin", "CactusFruitGenFeatureMixin",
                 "PalmFruitGenFeatureMixin", "CactusHardnessMixin", "CoconutFoodBlockMixin", "CoconutReplacementMixin", "PodBlockMixin"}
-    assert required.issubset(config["mixins"]), "Missing optional tree native path"
+    assert (mapped | required).issubset(config["mixins"]), "Missing required common mixin registration"
     for helper in ("RootLedger", "LedgerNetwork", "RareResources"):
         assert "com/goodcontent/wildfruittrees/compat/" + helper + ".class" in names, "Missing optional tree helper " + helper
     for name in config["mixins"]:

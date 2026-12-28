@@ -2,6 +2,11 @@
 import hashlib,json
 from pathlib import Path
 import sys,zipfile
+
+if not __debug__:
+    raise RuntimeError('Retired archive validator requires Python without optimization (-O)')
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]/'scripts'))
 from coconut_mapping import class_info
 
 ROOTY='com/ferreusveritas/dynamictrees/block/rooty/RootyBlock'

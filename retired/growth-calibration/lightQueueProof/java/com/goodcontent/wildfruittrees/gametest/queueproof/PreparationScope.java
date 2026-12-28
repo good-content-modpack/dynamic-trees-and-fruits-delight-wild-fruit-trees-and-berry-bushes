@@ -27,5 +27,5 @@ public final class PreparationScope implements AutoCloseable {
  public static void clearReturned(){PreparationScope s=CURRENT.get();PreparationAudit.record("CLEAR_RETURN scope="+(s==null?0:s.auditId)+" name="+(s==null?"UNKNOWN":s.name));}
  public boolean qualified(){return qualified;}
  public static boolean active(){return CURRENT.get()!=null;}
- @Override public void close(){if(Thread.currentThread().getId()!=owner)throw new IllegalStateException("Preparation scope wrong thread");if(closed)throw new IllegalStateException("Scope closed twice");closed=true;PreparationAudit.record("EXIT scope="+auditId+" kind="+kind+" admitted="+qualified+" used="+used+" name="+name);boolean correct=CURRENT.get()==this;if(previous==null)CURRENT.remove();else CURRENT.set(previous);if(!correct)throw new IllegalStateException("Unbalanced native preparation scope");}
+ @Override public void close(){if(Thread.currentThread().getId()!=owner)throw new IllegalStateException("Preparation scope wrong thread");if(closed)throw new IllegalStateException("Scope closed twice");if(CURRENT.get()!=this)throw new IllegalStateException("Unbalanced native preparation scope");closed=true;PreparationAudit.record("EXIT scope="+auditId+" kind="+kind+" admitted="+qualified+" used="+used+" name="+name);if(previous==null)CURRENT.remove();else CURRENT.set(previous);}
 }

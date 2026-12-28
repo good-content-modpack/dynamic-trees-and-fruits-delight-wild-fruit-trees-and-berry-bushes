@@ -38,11 +38,18 @@ public final class WildBushField extends Feature<WildBushField.Config> {
         for (int attempt = 0; attempt < 288 && placed < target; attempt++) {
             int x = centerX + random.nextInt(24) - random.nextInt(24);
             int z = centerZ + random.nextInt(24) - random.nextInt(24);
+            if (!level.hasChunk(x >> 4, z >> 4)) continue;
             BlockPos pos = null;
-            // Follow local ground rather than trusting a WG heightmap (which may include canopy).
-            for (int y = context.origin().getY() + 5; y >= context.origin().getY() - 5; y--) {
+            // The local heightmap may hit a canopy; search a bounded depth for valid ground.
+            int surface = Math.min(level.getMaxBuildHeight() - 1, level.getHeight(
+                    net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, x, z));
+            int floor = Math.max(level.getMinBuildHeight() + 1, surface - 48);
+            for (int y = surface; y >= floor; y--) {
                 var candidate = new BlockPos(x, y, z);
-                if (!level.isEmptyBlock(candidate) || !state.canSurvive(level, candidate)) continue;
+                if (!level.isEmptyBlock(candidate)) continue;
+                var support = level.getBlockState(candidate.below());
+                if (support.is(net.minecraft.tags.BlockTags.LEAVES) || support.is(net.minecraft.tags.BlockTags.LOGS)
+                        || !state.canSurvive(level, candidate)) continue;
                 if (plant == ForagePlant.LEMON && !level.isEmptyBlock(candidate.above())) continue;
                 if (plant != null && plant.stem() && !MelonPatch.soil(state, level.getBlockState(candidate.below()))) continue;
                 pos = candidate;

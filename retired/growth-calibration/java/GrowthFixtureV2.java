@@ -7,7 +7,6 @@ import com.ferreusveritas.dynamictrees.api.TreeHelper;
 import com.ferreusveritas.dynamictrees.block.branch.BranchBlock;
 import com.ferreusveritas.dynamictrees.block.leaves.DynamicLeavesBlock;
 import com.ferreusveritas.dynamictrees.block.rooty.RootyBlock;
-import com.ferreusveritas.dynamictrees.entity.FallingTreeEntity;
 import com.ferreusveritas.dynamictrees.systems.GrowSignal;
 import com.ferreusveritas.dynamictrees.tree.species.Species;
 import com.ferreusveritas.dynamictrees.util.SafeChunkBounds;
@@ -23,7 +22,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
@@ -44,11 +42,9 @@ import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.Set;
 import java.util.UUID;
 
 /** Nonshipping native adapter. No leaf substitution, light flush, internal wait or new gameplay hook. */
@@ -65,14 +61,14 @@ public final class GrowthFixtureV2 implements GrowthFixtureController.Backend {
     private final ServerLevel level;
     private final GrowthFixtureController controller;
     private final List<ChunkPos> tickets = new ArrayList<>();
-    private final Set<UUID> ownedEntities = new HashSet<>();
     private final UUID owner = UUID.randomUUID();
     private final GrowthRootIsolation isolation;
     private Object expectedRootBlock;
     private boolean isolationControlDone;
     private String contamination;
     private long controlledBlocked;
-    private int autonomousBlocked;
+    private GrowthPulseMetrics.RootTicks rootTicks = new GrowthPulseMetrics.RootTicks();
+    private GrowthFixtureController.Sample metricsOwner;
     private final Thread owningThread = Thread.currentThread();
     private final Path receipt = Path.of("growth-v2-results.jsonl").toAbsolutePath();
     private final Gson json = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
@@ -134,11 +130,14 @@ public final class GrowthFixtureV2 implements GrowthFixtureController.Backend {
     @Override public long tick() { return level.getGameTime(); }
     @Override public void schedule(Runnable callback) { helper.runAfterDelay(1, callback); }
     @Override public void prepare(GrowthFixtureController.Sample sample) {
-        setupNanos = System.nanoTime(); admittedNanos = 0; cleanupNanos = 0;
+        metricsOwner = null;
+        setupNanos = System.nanoTime(); admittedNanos = 0; cleanupNanos = 0; admittedDay = -1;
         metrics = new GrowthPulseMetrics();
-        growCalls = ageCalls = autonomousBlocked = 0; firstPulseTick = lastPulseTick = maxPulseGap = pulseTickDigest = 0;
+        rootTicks = new GrowthPulseMetrics.RootTicks();
+        growCalls = ageCalls = 0; firstPulseTick = lastPulseTick = maxPulseGap = pulseTickDigest = 0;
+        metricsOwner = sample;
         isolation.disarm(); expectedRootBlock = null; contamination = null;
-        if (!tickets.isEmpty() || plotOwned || !ownedEntities.isEmpty()) throw new IllegalStateException("Prior sample ownership not clean: " + ownershipSnapshot());
+        if (!tickets.isEmpty() || plotOwned) throw new IllegalStateException("Prior sample ownership not clean: " + ownershipSnapshot());
         for (int x = MIN.getX() >> 4; x <= MAX.getX() >> 4; x++) for (int z = MIN.getZ() >> 4; z <= MAX.getZ() >> 4; z++) {
             var chunk = new ChunkPos(x, z);
             level.getChunkSource().addRegionTicket(TICKET, chunk, 2, owner, true);
@@ -204,7 +203,7 @@ public final class GrowthFixtureV2 implements GrowthFixtureController.Backend {
             if (contamination != null) throw new IllegalStateException(contamination);
             // Explicit effects/commands are not part of this isolated no-player fixture. Reject
             // actors and falling-tree root-decay routes, rather than counting hidden growth as PASS.
-            if (!level.getEntities((Entity)null, DOMAIN, entity -> !(entity instanceof ItemEntity && ownedEntities.contains(entity.getUUID()))).isEmpty())
+            if (!level.getEntities((Entity)null, DOMAIN, entity -> true).isEmpty())
                 throw new IllegalStateException("Actor/root-decay contamination during manual pulse measurement");
         }
     }
@@ -230,7 +229,7 @@ public final class GrowthFixtureV2 implements GrowthFixtureController.Backend {
         if (!isolationControlDone) {
             long blocked = isolation.blocked(), returns = isolation.returns();
             var state = level.getBlockState(ROOT);
-            ((RootyBlock)state.getBlock()).randomTick(state, level, ROOT, RandomSource.create(713));
+            rootTicks.control(() -> ((RootyBlock)state.getBlock()).randomTick(state, level, ROOT, RandomSource.create(713)));
             if (isolation.blocked() != blocked + 1 || isolation.returns() != returns || branch.getRadius(level.getBlockState(ROOT.above())) != 1)
                 throw new IllegalStateException("Transformed owned-root cancellation control failed");
             controlledBlocked++;
@@ -276,7 +275,7 @@ public final class GrowthFixtureV2 implements GrowthFixtureController.Backend {
         Object actual = world == fixture.level && position.equals(ROOT) && Thread.currentThread() == fixture.owningThread
             ? world.getBlockState(position).getBlock() : rootBlock;
         boolean blocked = fixture.isolation.block(world, position.asLong(), actual == rootBlock ? rootBlock : null);
-        if (blocked) fixture.autonomousBlocked++;
+        if (blocked) fixture.rootTicks.blocked();
         return blocked;
     }
     public static void rootRandomTickReturned(ServerLevel world, BlockPos position, Object rootBlock) {
@@ -288,11 +287,9 @@ public final class GrowthFixtureV2 implements GrowthFixtureController.Backend {
         var fixture = active;
         if (fixture == null || !fixture.plotOwned || event.getLevel() != fixture.level) return;
         Entity entity = event.getEntity();
-        if (DOMAIN.intersects(entity.getBoundingBox())) {
-            if (fixture.isolation.admitted() && !(entity instanceof ItemEntity))
-                fixture.contamination = "Native actor/falling-tree root-decay joined owned measurement plot: " + entity.getType();
-            if (entity instanceof FallingTreeEntity || entity instanceof ItemEntity) fixture.ownedEntities.add(entity.getUUID());
-        }
+        // This fixture has no explicitly spawned actors. Spatial overlap is never an ownership grant.
+        if (DOMAIN.intersects(entity.getBoundingBox()) && fixture.contamination == null)
+            fixture.contamination = "Unexpected entity joined claimed measurement plot: " + entity.getType() + "/" + entity.getUUID();
     }
     private void forwardingControl() {
                 // A deliberate transformed unrelated-root forwarding check AFTER measurement only.
@@ -317,12 +314,15 @@ public final class GrowthFixtureV2 implements GrowthFixtureController.Backend {
     }
     private Map<String,Object> ownershipSnapshot() {
         return Map.of("plotOwned", plotOwned, "ticketCount", tickets.size(), "tickets", tickets.stream().map(Object::toString).toList(),
-            "ownedEntityCount", ownedEntities.size(), "ownedEntityIds", ownedEntities.stream().map(UUID::toString).sorted().toList());
+            "ownedEntityCount", 0, "ownedEntityIds", List.of());
     }
     private void checkForeignEntities() {
         if (!plotOwned) return; // Do not claim or dispose a plot already released by partial cleanup.
-        for (var entity : level.getEntities((Entity)null, DOMAIN, e -> true))
-            if (!ownedEntities.contains(entity.getUUID())) throw new IllegalStateException("Foreign entity contaminated owned plot: " + entity.getType() + "/" + entity.getUUID());
+        for (var entity : level.getEntities((Entity)null, DOMAIN, e -> true)) {
+            if (contamination == null) contamination = "Foreign entity contaminated owned plot: " + entity.getType() + "/" + entity.getUUID();
+            break;
+        }
+        if (contamination != null) throw new IllegalStateException(contamination);
     }
     private static void rethrowCleanup(Throwable failure) {
         if (failure instanceof RuntimeException runtime) throw runtime;
@@ -334,17 +334,24 @@ public final class GrowthFixtureV2 implements GrowthFixtureController.Backend {
         long before = System.nanoTime();
         var initial = ownershipSnapshot();
         Throwable failure = GrowthPlotCleanup.run(new GrowthPlotCleanup.Port() {
-            public boolean plotOwned() { return GrowthFixtureV2.this.plotOwned; }
-            public void checkForeignEntities() { GrowthFixtureV2.this.checkForeignEntities(); }
+            private boolean checkedClean;
+            public boolean plotOwned() { return GrowthFixtureV2.this.plotOwned && checkedClean && contamination == null; }
+            public void checkForeignEntities() {
+                checkedClean = false;
+                GrowthFixtureV2.this.checkForeignEntities();
+                checkedClean = true;
+            }
             public void beforeClear() { forwardingControl(); }
             public void clearBlocks() {
-                // Clear crown before root: native on-remove effects remain native and any joined
-                // owned entity stays tracked until the AFTER-clear drain below.
+                // Clear crown before root; stop on a native join rather than claiming its actor.
                 for (int y = MAX.getY(); y >= MIN.getY(); y--)
-                    for (var pos : BlockPos.betweenClosed(MIN.getX(), y, MIN.getZ(), MAX.getX(), y, MAX.getZ()))
+                    for (var pos : BlockPos.betweenClosed(MIN.getX(), y, MIN.getZ(), MAX.getX(), y, MAX.getZ())) {
+                        if (contamination != null) throw new IllegalStateException(contamination);
                         if (!level.isEmptyBlock(pos)) level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+                    }
             }
             public void clearScheduledTicks() {
+                if (contamination != null) throw new IllegalStateException(contamination);
                 var box = new BoundingBox(MIN.getX(), MIN.getY(), MIN.getZ(), MAX.getX(), MAX.getY(), MAX.getZ());
                 Throwable tickFailure = null;
                 try { level.getBlockTicks().clearArea(box); } catch (Throwable blockTicks) { tickFailure = blockTicks; }
@@ -352,27 +359,18 @@ public final class GrowthFixtureV2 implements GrowthFixtureController.Backend {
                 catch (Throwable fluidTicks) { if (tickFailure == null) tickFailure = fluidTicks; else if (tickFailure != fluidTicks) tickFailure.addSuppressed(fluidTicks); }
                 rethrowCleanup(tickFailure);
             }
-            public void drainOwnedEntities() {
-                rethrowCleanup(GrowthOwnedResources.drain(ownedEntities, id -> {
-                    var entity = level.getEntity(id);
-                    if (entity != null) {
-                        entity.discard();
-                        if (!entity.isRemoved()) throw new IllegalStateException("Owned entity did not release: " + id);
-                    }
-                }));
-            }
+            public void drainOwnedEntities() { /* No causally owned entities are created by this fixture. */ }
             public void verifyPlotAndEntitiesEmpty() {
                 checkForeignEntities();
                 if (plotOwned()) for (var pos : BlockPos.betweenClosed(MIN, MAX))
                     if (!level.isEmptyBlock(pos)) throw new IllegalStateException("Owned block survived cleanup: " + pos);
-                if (!ownedEntities.isEmpty()) throw new IllegalStateException("Owned entities survived cleanup: " + ownershipSnapshot());
             }
             public void markPlotReleased() { GrowthFixtureV2.this.plotOwned = false; }
             public void releaseTickets() {
                 rethrowCleanup(GrowthOwnedResources.releaseAll(tickets, chunk -> level.getChunkSource().removeRegionTicket(TICKET, chunk, 2, owner, true)));
             }
             public void verifyResourcesReleased() {
-                if (GrowthFixtureV2.this.plotOwned || !tickets.isEmpty() || !ownedEntities.isEmpty())
+                if (GrowthFixtureV2.this.plotOwned || !tickets.isEmpty())
                     throw new IllegalStateException("Unclosed cleanup resources: " + ownershipSnapshot());
             }
         }, contamination == null ? null : new IllegalStateException(contamination));
@@ -384,27 +382,31 @@ public final class GrowthFixtureV2 implements GrowthFixtureController.Backend {
     }
     @Override public void outcome(GrowthFixtureController.Outcome result) {
         long now = System.nanoTime();
-        emit("SAMPLE", Map.of("result", result, "position", List.of(48,160,48), "terminalDay", level.getDayTime(),
-            "admissionDay", admittedDay, "measurementDurationNs", admittedNanos == 0 ? 0 : Math.max(0, now - admittedNanos - cleanupNanos),
-            "cleanupDurationNs", cleanupNanos, "pulseMetrics", metrics.summary(), "randomStateWitness", metrics.randomSummary(),
-            "nativeCalls", Map.of("grow", growCalls, "age", ageCalls,
-                "firstPulseTick", firstPulseTick, "lastPulseTick", lastPulseTick, "maximumGapTicks", maxPulseGap,
-                "tickDigest", pulseTickDigest, "worldSeedCalls", admittedNanos == 0 ? 0 : 1,
-                "blockedRootRandomTicks", autonomousBlocked)));
+        boolean own = result.startTick() >= 0 && result.sample().equals(metricsOwner);
+        boolean admitted = own && admittedNanos != 0;
+        var observed = own ? metrics : new GrowthPulseMetrics();
+        emit("SAMPLE", Map.of("result", result, "position", List.of(48,160,48), "terminalDay", own ? level.getDayTime() : -1,
+            "admissionDay", admitted ? admittedDay : -1, "measurementDurationNs", admitted ? Math.max(0, now - admittedNanos - cleanupNanos) : 0,
+            "cleanupDurationNs", own ? cleanupNanos : 0, "pulseMetrics", observed.summary(), "randomStateWitness", observed.randomSummary(),
+            "nativeCalls", Map.of("grow", own ? growCalls : 0, "age", own ? ageCalls : 0,
+                "firstPulseTick", own ? firstPulseTick : 0, "lastPulseTick", own ? lastPulseTick : 0, "maximumGapTicks", own ? maxPulseGap : 0,
+                "tickDigest", own ? pulseTickDigest : 0, "worldSeedCalls", admitted ? 1 : 0,
+                "blockedRootRandomTicks", own ? rootTicks.natural() : 0)));
     }
     @Override public void mean(GrowthFixtureController.Mean result) { emit("MEAN", result); }
     @Override public void finish(boolean pass, boolean complete, Throwable original) {
         Throwable failure = original;
         try { restore(); }
-        catch (Throwable cleanup) { if (failure == null) failure = cleanup; else failure.addSuppressed(cleanup); pass = false; complete = false; }
+        catch (Throwable cleanup) { if (failure == null) failure = cleanup; else if (failure != cleanup) failure.addSuppressed(cleanup); pass = false; complete = false; }
+        boolean receiptPass = pass, receiptComplete = complete;
+        Throwable receiptFailure = failure;
         try {
-            emit("TERMINAL", Map.of("pass", pass, "complete", complete, "tick", tick(), "day", level.getDayTime(),
-                "originalFailure", failure == null ? "NONE" : failure.toString()));
-            if (output != null) output.close();
+            GrowthOwnedResources.finishAndClose(output, () -> emit("TERMINAL", Map.of("pass", receiptPass, "complete", receiptComplete,
+                "tick", tick(), "day", level.getDayTime(), "originalFailure", receiptFailure == null ? "NONE" : receiptFailure.toString())));
             System.out.println("WFT_GROWTH_V2_RECEIPT path=" + receipt + " sha256=" + sha(Files.readAllBytes(receipt)) +
                 " rows=" + sequence + " complete=" + complete + " pass=" + pass);
-        } catch (Throwable reporting) { if (failure == null) failure = reporting; else failure.addSuppressed(reporting); pass = false; }
-        finally { active = null; }
+        } catch (Throwable reporting) { if (failure == null) failure = reporting; else if (failure != reporting) failure.addSuppressed(reporting); pass = false; }
+        finally { output = null; active = null; }
         if (pass && failure == null) helper.succeed();
         else {
             if (failure != null) failure.printStackTrace(System.err);
@@ -414,13 +416,20 @@ public final class GrowthFixtureV2 implements GrowthFixtureController.Backend {
     }
     private void restore() {
         isolation.disarm();
-        boolean dirty = plotOwned || !tickets.isEmpty() || !ownedEntities.isEmpty();
+        boolean dirty = plotOwned || !tickets.isEmpty();
         if (environmentOwned) {
             var rules = level.getGameRules(); var data = (ServerLevelData)level.getLevelData();
-            rules.getRule(GameRules.RULE_DAYLIGHT).set(daylight, level.getServer());
-            rules.getRule(GameRules.RULE_WEATHER_CYCLE).set(weather, level.getServer());
-            level.setDayTime(day); data.setClearWeatherTime(clearWeather); data.setRainTime(rainTime); data.setThunderTime(thunderTime);
-            data.setRaining(raining); data.setThundering(thundering); level.updateSkyBrightness(); environmentOwned = false;
+            Throwable failure = GrowthOwnedResources.attemptAll(
+                () -> rules.getRule(GameRules.RULE_DAYLIGHT).set(daylight, level.getServer()),
+                () -> rules.getRule(GameRules.RULE_WEATHER_CYCLE).set(weather, level.getServer()),
+                () -> level.setDayTime(day), () -> data.setClearWeatherTime(clearWeather),
+                () -> data.setRainTime(rainTime), () -> data.setThunderTime(thunderTime),
+                () -> data.setRaining(raining), () -> data.setThundering(thundering), level::updateSkyBrightness);
+            if (failure == null) environmentOwned = false;
+            else {
+                if (dirty) failure.addSuppressed(new IllegalStateException("Unclosed sample resources: " + ownershipSnapshot()));
+                rethrowCleanup(failure);
+            }
         }
         if (dirty) throw new IllegalStateException("Unclosed sample resources: " + ownershipSnapshot());
     }

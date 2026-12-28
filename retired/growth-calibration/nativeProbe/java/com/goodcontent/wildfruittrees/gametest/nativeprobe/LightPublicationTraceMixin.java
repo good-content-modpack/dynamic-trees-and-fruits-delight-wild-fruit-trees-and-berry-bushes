@@ -13,7 +13,8 @@ import org.objectweb.asm.Opcodes;
 public abstract class LightPublicationTraceMixin {
     @Inject(method = "swapSectionMap()V", at = @At(value = "FIELD", target = "Lnet/minecraft/world/level/lighting/LayerLightSectionStorage;visibleSectionData:Lnet/minecraft/world/level/lighting/DataLayerStorageMap;", opcode = Opcodes.PUTFIELD, shift = At.Shift.AFTER), require = 1, expect = 1, allow = 1)
     private void trace$published(CallbackInfo ci) {
-        if (!OriginalLightTrace.publicationActive()) return;
-        OriginalLightTrace.published(System.identityHashCode(this));
+        Object publication = OriginalLightTrace.publicationToken();
+        if (publication == null) return;
+        OriginalLightTrace.published(publication, System.identityHashCode(this));
     }
 }

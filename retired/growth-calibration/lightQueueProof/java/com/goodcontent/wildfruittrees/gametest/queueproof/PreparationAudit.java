@@ -8,11 +8,25 @@ public final class PreparationAudit {
  public static synchronized int nextScopeId(){if(scopeSequence>=1000000){incomplete=true;return 0;}return ++scopeSequence;}
  public static synchronized void record(String text){try{if(count>=rows.length){incomplete=true;return;}if(text.length()>2048){incomplete=true;text=text.substring(0,2048);}rows[count++]=text;}catch(Throwable ignored){incomplete=true;}}
  public static synchronized void flush(){try{
-  Path root=Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();Properties p=new Properties();try(var in=Files.newInputStream(root.resolve("light-queue-proof-bindings.properties"))){p.load(in);}
-  write(root,p);
+  Path root=Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
+  write(root,readBindings(root));
  }catch(Throwable failure){try{System.out.println("LIGHT_QUEUE_PREPARATION_RECEIPT incomplete=true failure="+failure.getClass().getName());}catch(Throwable ignored){}}}
- static Path write(Path root,Properties p)throws Exception {
+ private static void requireRoot(Path root){
+  if(!root.isAbsolute()||!root.equals(root.normalize()))throw new IllegalStateException("audit noncanonical ancestry");
   for(Path ancestor=root;ancestor!=null;ancestor=ancestor.getParent())if(Files.isSymbolicLink(ancestor))throw new IllegalStateException("audit symlink ancestry");
+  if(!Files.isDirectory(root,LinkOption.NOFOLLOW_LINKS))throw new IllegalStateException("audit missing owned root");
+ }
+ static Properties readBindings(Path root)throws java.io.IOException{
+  requireRoot(root);
+  Path file=root.resolve("light-queue-proof-bindings.properties");
+  if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))throw new java.io.IOException("audit unsafe binding file");
+  try(var in=Files.newInputStream(file,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)){
+   byte[] bytes=in.readNBytes(65537);if(bytes.length>65536)throw new java.io.IOException("audit binding exceeds size bound");
+   Properties p=new Properties();p.load(new java.io.ByteArrayInputStream(bytes));return p;
+  }
+ }
+ static Path write(Path root,Properties p)throws Exception {
+  requireRoot(root);
   if(!root.getFileName().toString().equals(p.getProperty("nonce"))||!root.toString().equals(p.getProperty("attemptDirectory")))throw new IllegalStateException("audit nonce binding");
   if(!"false".equals(p.getProperty("sourceDirty"))||!p.getProperty("sourceCommit","").matches("[a-f0-9]{40}")||!"light-queue-proof-v1-required29".equals(p.getProperty("profile")))throw new IllegalStateException("audit source binding");
   for(String[] binding:new String[][]{{"classHashSetSha256","light-queue-proof-classes.sha256"},{"nativeInputReceiptSha256","before-own-prepare.properties"}}){Path input=root.resolve(binding[1]);if(Files.isSymbolicLink(input)||!digest(input).equals(p.getProperty(binding[0])))throw new IllegalStateException("audit input binding");}

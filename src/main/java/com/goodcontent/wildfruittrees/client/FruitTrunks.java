@@ -49,9 +49,14 @@ public final class FruitTrunks {
             cursor = 0;
         }
         if (world == null || mc.player == null) return;
+        var playerChunk = mc.player.chunkPosition();
+        if (cursor != 0 && !insideScan(x, z, playerChunk.x, playerChunk.z)) {
+            next.clear();
+            cursor = 0;
+        }
         if (cursor == 0) {
-            x = mc.player.chunkPosition().x - RADIUS;
-            z = mc.player.chunkPosition().z - RADIUS;
+            x = playerChunk.x - RADIUS;
+            z = playerChunk.z - RADIUS;
         }
         // Inspect loaded block entities only. Repeat to pick up late root packets and regrowth.
         for (int i = 0; i < 4 && cursor < WIDTH * WIDTH; i++, cursor++) {
@@ -68,6 +73,10 @@ public final class FruitTrunks {
             for (var section : dirty) mc.levelRenderer.setSectionDirty(section.x(), section.y(), section.z());
         }
         next.clear();
+    }
+
+    static boolean insideScan(int left, int top, int playerX, int playerZ) {
+        return playerX >= left && playerX < left + WIDTH && playerZ >= top && playerZ < top + WIDTH;
     }
 
     private static void collect(LevelChunk chunk) {

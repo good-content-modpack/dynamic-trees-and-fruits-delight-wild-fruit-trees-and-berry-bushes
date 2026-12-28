@@ -1,6 +1,11 @@
 """SOURCE mechanism controls. Actual pinned SDK/AP only, never Minecraft/Gradle/cache writes."""
 from pathlib import Path
-import hashlib,json,re,subprocess,sys,uuid,zipfile,struct
+import hashlib,json,os,re,stat,subprocess,sys,uuid,zipfile,struct
+
+if not __debug__:
+    raise RuntimeError('Retired archive validator requires Python without optimization (-O)')
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]/'scripts'))
 from verify_artifact import classify_log
 from coconut_mapping import class_info
 ROOT=Path(__file__).resolve().parents[1]
@@ -137,12 +142,24 @@ def sdk(forge,processor,srg,built_map=None,built_classes=None):
  (out/'result.json').write_text(json.dumps({'actualSDK':FORGE_SHA,'actualAP':hashlib.sha256(Path(processor).read_bytes()).hexdigest(),'exit':0,'nativeApplication':'PENDING','globalDrain':'NOT_PROVEN','classAnnotations':'required exact counts','javacSyntheticWarnings':warnings,'syntheticAuthority':'actual pinned classfile selectors plus SRG mapping; not javac TypeElement'},indent=2)+'\n')
  print('Actual SDK/AP/required annotation queue controls passed')
 
-def read_payload(file,expected_records):
+MAX_PAYLOAD_BYTES = 20*1024*1024
+
+
+def read_payload(file,expected_records,expected_sha256=None):
  path=Path(file).absolute();assert not any(p.is_symlink() for p in (path,*path.parents)),'Symlink payload ancestry'
  assert path.name=='pipeline-v1.wftq' and path.parent.name=='light-queue-proof','Payload path/schema'
  attempt=path.parent.parent;assert str(uuid.UUID(attempt.name))==attempt.name,'Noncanonical nonce'
- assert path.stat().st_size<=20*1024*1024,'Payload bound'
- raw=path.read_bytes();magic,size=struct.unpack_from('>QI',raw);assert magic==0x5746545150523031 and 0<size<=65536
+ def open_regular(name, flags):
+  return os.open(name, flags | getattr(os,'O_NOFOLLOW',0) | getattr(os,'O_NONBLOCK',0))
+ with open(path,'rb',opener=open_regular) as handle:
+  info=os.fstat(handle.fileno())
+  assert stat.S_ISREG(info.st_mode) and 16<=info.st_size<=MAX_PAYLOAD_BYTES,'Payload bound/type'
+  raw=handle.read(MAX_PAYLOAD_BYTES+1)
+  final=os.fstat(handle.fileno())
+ assert info.st_size==len(raw)==final.st_size and info.st_mtime_ns==final.st_mtime_ns,'Payload changed during read/bound'
+ if expected_sha256 is not None:
+  assert hashlib.sha256(raw).hexdigest()==expected_sha256,'Receipt content mismatch'
+ magic,size=struct.unpack_from('>QI',raw);assert magic==0x5746545150523031 and 0<size<=min(65536,len(raw)-16)
  meta={line.split('=',1)[0]:line.split('=',1)[1]for line in raw[12:12+size].decode('iso8859-1').splitlines()if '='in line and not line.startswith('#')}
  assert meta.get('schema')=='light-queue-proof-v1' and meta.get('profile')=='light-queue-proof-v1-required29'
  assert meta.get('nonce')==attempt.name and meta.get('attemptDirectory')==str(attempt)
@@ -152,14 +169,17 @@ def read_payload(file,expected_records):
  for key,name in [('classHashSetSha256','light-queue-proof-classes.sha256'),('nativeInputReceiptSha256','before-own-prepare.properties')]:assert meta.get(key)==hashlib.sha256((attempt/name).read_bytes()).hexdigest(),'Binding receipt mismatch '+key
  count=struct.unpack_from('>I',raw,12+size)[0];assert count==int(expected_records) and 0<count<=262144
  offset=16+size;assert len(raw)==offset+count*68,'Truncated/extra record bytes'
- issues={};acks={}
+ issues={};acks={};posted={}
  for i in range(count):
   commit,*r=struct.unpack_from('>i8q',raw,offset+i*68);assert commit==i+1,'Uncommitted reservation'
   kind,slot,identity,pos,a,b,c,thread=r
-  if kind==1:assert identity>0 and identity not in issues;issues[identity]=(slot,a)
+  if kind==1:
+   assert identity>0 and identity not in issues
+   issues[identity]=(slot,a)
+   if a==1:posted[slot]=posted.get(slot,0)+1
   if kind==13:assert 0<=slot<6 and slot not in acks;acks[slot]=identity
  assert set(acks)==set(range(6)) and meta.get('observations')=='6','Missing/duplicate body acknowledgements'
- for slot,identity in acks.items():assert issues.get(identity)==(slot,1),'Acknowledgement is not bound to unique issued native POST'
+ for slot,identity in acks.items():assert issues.get(identity)==(slot,1) and posted[slot]==1,'Acknowledgement is not bound to unique issued native POST'
  return meta
 
 def check_log(text):
@@ -172,9 +192,9 @@ def check_log(text):
  for c,n,schema,rest in rows:assert schema=='light-queue-proof-v1' and 'structural=PASS'in rest and 'inference=INCONCLUSIVE_NO_GLOBAL_ORDERING_PROOF'in rest
  receipts=re.findall(r'LIGHT_QUEUE_PROOF_RECEIPT path=(\S+) sha256=([a-f0-9]{64}) records=(\d+) incomplete=true inference=INCONCLUSIVE_NO_GLOBAL_ORDERING_PROOF',text)
  assert len(receipts)==1,'Exactly one retained mechanism receipt required (global coverage intentionally incomplete)'
- path,digest,count=receipts[0];assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==digest,'Receipt content mismatch'
+ path,digest,count=receipts[0]
  assert 0<int(count)<=262144
- read_payload(path,count)
+ read_payload(path,count,digest)
  assert len(re.findall(r'LIGHT_QUEUE_PROOF_CASE case=\S+ observations=2 required=true',text))==3
 
 if __name__=='__main__':

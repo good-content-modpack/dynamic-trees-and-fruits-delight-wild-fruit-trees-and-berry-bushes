@@ -163,7 +163,8 @@ public final class OrderedEvents {
         if(!MessageDigest.isEqual(expected,actual))throw new IOException("payload SHA256 mismatch");
         try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes,0,bytes.length-32))){
             if(in.readLong()!=MAGIC)throw new IOException("format");int length=in.readInt();if(length<0||length>65536)throw new IOException("header bound");
-            byte[] h=in.readNBytes(length);if(h.length!=length)throw new EOFException();Properties p=new Properties();p.load(new ByteArrayInputStream(h));
+            byte[] h=in.readNBytes(length);if(h.length!=length)throw new EOFException();Properties p=new Properties();
+            try{p.load(new ByteArrayInputStream(h));}catch(IllegalArgumentException malformed){throw new IOException("malformed trace properties",malformed);}
             int n=in.readInt(),w=in.readInt();if(n<1||n>LIMIT||w<0||w>WORKERS||in.available()!=n*64+w*36)throw new IOException("record/truncation bound");
             long[] rows=new long[n*8];for(int i=0;i<rows.length;i++)rows[i]=in.readLong();
             for(int i=0;i<w;i++){int commit=in.readInt();if(commit!=i+1)throw new IOException("uncommitted worker");for(int j=0;j<4;j++)in.readLong();}
@@ -173,7 +174,7 @@ public final class OrderedEvents {
     }
     static void validate(long[] rows,int n)throws IOException{
         long[] ids=new long[DEPTH],pos=new long[DEPTH],request=new long[DEPTH];int[] kinds=new int[DEPTH];int depth=0;long next=0;int pulse=0;
-        for(int i=0;i<n;i++){int at=i*8,k=(int)rows[at];if(rows[at+1]<pulse||rows[at+1]>4096)throw new IOException("pulse order");pulse=(int)rows[at+1];
+        for(int i=0;i<n;i++){int at=i*8;long raw=rows[at];if(raw<SKY||raw>STOP)throw new IOException("unknown kind");int k=(int)raw;if(rows[at+1]<pulse||rows[at+1]>4096)throw new IOException("pulse order");pulse=(int)rows[at+1];
             long parent=depth==0?0:ids[depth-1];
             if(k==SEE_BEGIN||k==BRIGHT_BEGIN||k==WRITE_HEAD){if(depth==DEPTH||rows[at+6]!=++next||rows[at+7]!=parent)throw new IOException("begin order/depth");ids[depth]=next;pos[depth]=rows[at+2];request[depth]=rows[at+4];kinds[depth++]=k;}
             else if(k==SEE_END||k==BRIGHT_END||k==WRITE_RETURN){int wanted=k==SEE_END?SEE_BEGIN:k==BRIGHT_END?BRIGHT_BEGIN:WRITE_HEAD;if(depth==0||kinds[depth-1]!=wanted||ids[depth-1]!=rows[at+6]||pos[depth-1]!=rows[at+2]||rows[at+7]!=(depth<2?0:ids[depth-2]))throw new IOException("unpaired return");if(k==WRITE_RETURN&&(request[depth-1]!=rows[at+4]||rows[at+4]==Long.MIN_VALUE||rows[at+5]==Long.MIN_VALUE))throw new IOException("unknown/write pairing");depth--;}

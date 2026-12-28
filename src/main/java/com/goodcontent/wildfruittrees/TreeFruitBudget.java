@@ -28,31 +28,29 @@ public final class TreeFruitBudget {
     }
     private TreeFruitBudget() {}
 
-    public static void attempt(ServerLevel level, BlockPos root, Runnable nativePlacement) {
+    /** Returns false only when no native geometry attempt was admitted. */
+    public static boolean attempt(ServerLevel level, BlockPos root, Runnable nativePlacement) {
         if (!level.hasChunkAt(root)) {
-            com.goodcontent.wildfruittrees.diagnostics.RuntimeDiagnostics.event("production", "fruit.attempt", "deferred", "unloaded_root"); return;
+            com.goodcontent.wildfruittrees.diagnostics.RuntimeDiagnostics.event("production", "fruit.attempt", "deferred", "unloaded_root"); return false;
         }
         Account account;
         String species = RootLedger.speciesAt(level, root);
         if (WildFruitPolicy.savedRoot(species)) {
             var ledger = RootLedger.get(level);
             if (!ledger.reserve(level, root)) {
-                com.goodcontent.wildfruittrees.diagnostics.RuntimeDiagnostics.event("production", "fruit.attempt", "deferred", "ledger_allowance_or_schema"); return;
+                com.goodcontent.wildfruittrees.diagnostics.RuntimeDiagnostics.event("production", "fruit.attempt", "deferred", "ledger_allowance_or_schema"); return false;
             }
             account = new Account(null, null, ledger, ledger.record(level, root), null);
         } else {
             var entity = level.getBlockEntity(root);
-            if (!(entity instanceof com.ferreusveritas.dynamictrees.block.entity.SpeciesBlockEntity)) return;
+            if (!(entity instanceof com.ferreusveritas.dynamictrees.block.entity.SpeciesBlockEntity)) return false;
             var persistent = entity.getPersistentData();
             var data = persistent.getCompound(KEY);
-            long now = level.getGameTime();
-            long credit = data.contains("lastTick")
-                ? ProductionRates.accrue(data.getLong("credit"), data.getLong("lastTick"), now)
-                : Math.max(0, Math.min(ProductionRates.MAX_CREDIT, data.getLong("credit")));
-            data.putLong("credit", credit); data.putLong("lastTick", now);
-            persistent.put(KEY, data); entity.setChanged();
-            if (credit < ProductionRates.FRUIT_INTERVAL) {
-                com.goodcontent.wildfruittrees.diagnostics.RuntimeDiagnostics.event("production", "fruit.attempt", "deferred", "insufficient_credit"); return;
+            if (updateAvailableCredit(data, level.getGameTime())) {
+                persistent.put(KEY, data); entity.setChanged();
+            }
+            if (data.getLong("credit") < ProductionRates.FRUIT_INTERVAL) {
+                com.goodcontent.wildfruittrees.diagnostics.RuntimeDiagnostics.event("production", "fruit.attempt", "deferred", "insufficient_credit"); return false;
             }
             account = new Account(entity, data, null, null, null);
         }
@@ -74,6 +72,7 @@ public final class TreeFruitBudget {
             if (account.batch() != null) account.batch().finish(
                 com.goodcontent.wildfruittrees.diagnostics.RuntimeDiagnostics.LOG, completed, account.credit());
         }
+        return true;
     }
     public static void place(Fruit fruit, LevelAccessor level, BlockPos pos, Float season) {
         placeBlock(fruit.getBlock(), level, pos, () -> fruit.place(level, pos, season));
@@ -97,9 +96,25 @@ public final class TreeFruitBudget {
             }
         }
     }
+    static boolean updateAvailableCredit(CompoundTag data, long now) {
+        long previous = data.getLong("credit");
+        long credit = data.contains("lastTick")
+                ? ProductionRates.accrue(previous, data.getLong("lastTick"), now)
+                : Math.max(0, Math.min(ProductionRates.MAX_CREDIT, previous));
+        if (data.contains("lastTick", net.minecraft.nbt.Tag.TAG_LONG) && data.getLong("lastTick") == now
+                && data.contains("credit", net.minecraft.nbt.Tag.TAG_LONG) && credit == previous) return false;
+        data.putLong("credit", credit);
+        data.putLong("lastTick", now);
+        return true;
+    }
+    static boolean resetTick(CompoundTag data) {
+        if (!data.contains("lastTick")) return false;
+        data.remove("lastTick");
+        return true;
+    }
     public static void resume(BlockEntity entity) {
         if (!(entity instanceof com.ferreusveritas.dynamictrees.block.entity.SpeciesBlockEntity)) return;
         var persistent = entity.getPersistentData();
-        if (persistent.contains(KEY)) { persistent.getCompound(KEY).remove("lastTick"); entity.setChanged(); }
+        if (persistent.contains(KEY) && resetTick(persistent.getCompound(KEY))) entity.setChanged();
     }
 }

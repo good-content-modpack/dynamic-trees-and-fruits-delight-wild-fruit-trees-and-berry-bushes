@@ -5,6 +5,18 @@ import java.util.TreeMap;
 
 /** Bounded observations of already evaluated native arguments/results; no world/RNG/native calls. */
 public final class GrowthPulseMetrics {
+    public static final class RootTicks {
+        private int natural;
+        private boolean control;
+        public int natural() { return natural; }
+        public void blocked() { if (!control) natural++; }
+        public void control(Runnable call) {
+            boolean previous = control;
+            control = true;
+            try { call.run(); } finally { control = previous; }
+        }
+    }
+
     public static long legacyState(long seed) { return (seed ^ 0x5DEECE66DL) & ((1L << 48) - 1); }
     private int calls, successful, choked, maximumSteps;
     private long steps, previousWorldAfter, previousGrowthAfter;

@@ -16,7 +16,8 @@ public final class GrowthControllerSelfTest {
         GrowthFixtureController.Sample current;
         public long tick() { return sameTick ? 1 : time; }
         public void schedule(Runnable callback) { queue.add(callback); }
-        public void prepare(GrowthFixtureController.Sample sample) { prepares++; current = sample; }
+        boolean failSecondPrepare;
+        public void prepare(GrowthFixtureController.Sample sample) { prepares++; current = sample; if (failSecondPrepare && prepares == 2) throw new IllegalStateException("second prepare failed"); }
         public boolean chunksReady() { return time >= readyAfter; }
         public void construct(GrowthFixtureController.Sample sample) {}
         public boolean favorable() { return favorable; }
@@ -70,6 +71,15 @@ public final class GrowthControllerSelfTest {
         var cancelled = new Fake(); var c = controller(cancelled); c.start(); cancelled.time++; cancelled.queue.remove().run();
         c.cancel(new IllegalStateException("cancelled")); c.cancel(new IllegalStateException("again")); cancelled.run();
         check(!cancelled.finalPass && cancelled.prepares == 1 && cancelled.admits == 0 && cancelled.cleanup == 1);
+        var afterCleanup = new Fake(); var between = controller(afterCleanup); between.start();
+        while (afterCleanup.rows.isEmpty()) { afterCleanup.time++; afterCleanup.queue.remove().run(); }
+        between.cancel(new IllegalStateException("before second prepare")); afterCleanup.run();
+        check(afterCleanup.prepares == 1 && afterCleanup.rows.size() == 16);
+        for (var row : afterCleanup.rows.subList(1,16))
+            check(row.pulses()==0 && row.radius()==0 && row.endpoint()==0 && row.startTick()==-1 && row.admissionTick()==-1 && row.endTick()==-1);
+        var secondSetup = new Fake(); secondSetup.failSecondPrepare=true;controller(secondSetup).start();secondSetup.run();
+        check(secondSetup.rows.get(1).startTick()>secondSetup.rows.get(0).endTick() && secondSetup.rows.get(1).admissionTick()==-1 && secondSetup.rows.get(1).pulses()==0);
+        check(secondSetup.rows.get(2).startTick()==-1 && secondSetup.rows.get(2).endTick()==-1);
         var duplicate = new Fake(); duplicate.sameTick = true; controller(duplicate).start(); duplicate.run(); check(!duplicate.finalPass && duplicate.calls == 0);
         boolean rejected = false; try { g.start(); } catch (IllegalStateException expected) { rejected = true; } check(rejected);
         rejected = false; try { new GrowthFixtureController(new Fake(), List.of("kiwi", "kiwi")); } catch (IllegalArgumentException expected) { rejected = true; } check(rejected);

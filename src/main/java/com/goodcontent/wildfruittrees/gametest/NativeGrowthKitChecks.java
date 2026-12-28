@@ -30,7 +30,7 @@ final class NativeGrowthKitChecks {
                 "Restored alias is not actual pinned native RedwoodLogic");
             h.assertTrue(nativeRegistry.get(OptionalGrowthKitRepair.HEMLOCK).getClass().getName().equals(nativeClass),
                 "Existing native hemlock binding lost");
-            NativeCalibrationMarkers.emit("OPTIONAL_NATIVE_REDWOOD_BINDING redwood=native_RedwoodLogic hemlock=unchanged_native_RedwoodLogic");
+            new NativeCalibrationMarkers().emit("OPTIONAL_NATIVE_REDWOOD_BINDING redwood=native_RedwoodLogic hemlock=unchanged_native_RedwoodLogic");
         }
     }
 }

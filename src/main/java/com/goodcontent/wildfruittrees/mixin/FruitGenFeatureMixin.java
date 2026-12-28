@@ -2,6 +2,10 @@ package com.goodcontent.wildfruittrees.mixin;
 
 import com.goodcontent.wildfruittrees.WildFruitPolicy;
 import com.goodcontent.wildfruittrees.TreeFruitBudget;
+import java.lang.ref.WeakReference;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import com.ferreusveritas.dynamictrees.systems.fruit.Fruit;
 import com.ferreusveritas.dynamictrees.tree.species.Species;
 import net.minecraft.core.BlockPos;
@@ -22,14 +26,25 @@ public abstract class FruitGenFeatureMixin {
     @Shadow protected abstract void place(GenFeatureConfiguration configuration, Species species,
         LevelAccessor level, BlockPos rootAbove, BlockPos end, Float season);
 
+    @Unique private static final ThreadLocal<WeakReference<PostGrowContext>> wildFruit$denied = new ThreadLocal<>();
+
+    @Inject(method = "postGrow", at = {@At("HEAD"), @At("RETURN")})
+    private void wildFruit$clearDenial(GenFeatureConfiguration configuration, PostGrowContext context,
+                                      CallbackInfoReturnable<Boolean> result) {
+        // Each native invocation owns only its own observation. An exceptional exit holds no strong world reference.
+        wildFruit$denied.remove();
+    }
+
     @Redirect(method = "postGrow", at = @At(value = "INVOKE", target = "Lcom/ferreusveritas/dynamictrees/systems/genfeature/FruitGenFeature;place(Lcom/ferreusveritas/dynamictrees/systems/genfeature/GenFeatureConfiguration;Lcom/ferreusveritas/dynamictrees/tree/species/Species;Lnet/minecraft/world/level/LevelAccessor;Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/BlockPos;Ljava/lang/Float;)V"))
     private void wildFruit$replacementBudget(FruitGenFeature feature, GenFeatureConfiguration configuration,
             Species species, LevelAccessor level, BlockPos rootAbove, BlockPos end, Float season,
             GenFeatureConfiguration original, PostGrowContext context) {
-        Runnable nativePlacement = () -> place(configuration, species, level, rootAbove, end, season);
-        if (level instanceof ServerLevel server && WildFruitPolicy.protectsSpecies(species.getRegistryName().toString()))
-            TreeFruitBudget.attempt(server, context.pos(), nativePlacement);
-        else nativePlacement.run();
+        if (level instanceof ServerLevel server && WildFruitPolicy.protectsSpecies(species.getRegistryName().toString())) {
+            var denied = wildFruit$denied.get();
+            if (denied != null && denied.get() == context) return;
+            if (!TreeFruitBudget.attempt(server, context.pos(), () -> place(configuration, species, level, rootAbove, end, season)))
+                wildFruit$denied.set(new WeakReference<>(context));
+        } else place(configuration, species, level, rootAbove, end, season);
     }
 
     @Redirect(method = "place", at = @At(value = "INVOKE", target = "Lcom/ferreusveritas/dynamictrees/systems/fruit/Fruit;place(Lnet/minecraft/world/level/LevelAccessor;Lnet/minecraft/core/BlockPos;Ljava/lang/Float;)V"))

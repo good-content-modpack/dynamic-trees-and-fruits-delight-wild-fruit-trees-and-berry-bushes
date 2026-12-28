@@ -20,11 +20,14 @@ import net.minecraftforge.registries.RegisterEvent;
 @Mod.EventBusSubscriber(modid = WildFruitTrees.MOD_ID, bus = Mod.EventBusSubscriber.Bus.MOD)
 public final class GameTestTools {
     public static final ResourceLocation AXE = new ResourceLocation(WildFruitTrees.MOD_ID, "test_high_tier_axe");
-    private static final Tier TIER = TierSortingRegistry.registerTier(
-        new ForgeTier(5, 2500, 12, 6, 20, BlockTags.NEEDS_DIAMOND_TOOL, () -> Ingredient.of(Items.DIAMOND)),
-        new ResourceLocation(WildFruitTrees.MOD_ID, "test_high_tier"), java.util.List.of(Tiers.NETHERITE), java.util.List.of());
     @SubscribeEvent
     public static void register(RegisterEvent event) {
-        event.register(ForgeRegistries.Keys.ITEMS, helper -> helper.register(AXE, new AxeItem(TIER, 5, -3, new Item.Properties())));
+        if (!Boolean.getBoolean("wild_fruit_trees.fixture.registerTools")) return;
+        event.register(ForgeRegistries.Keys.ITEMS, helper -> {
+            Tier tier = TierSortingRegistry.registerTier(
+                    new ForgeTier(5, 2500, 12, 6, 20, BlockTags.NEEDS_DIAMOND_TOOL, () -> Ingredient.of(Items.DIAMOND)),
+                    new ResourceLocation(WildFruitTrees.MOD_ID, "test_high_tier"), java.util.List.of(Tiers.NETHERITE), java.util.List.of());
+            helper.register(AXE, new AxeItem(tier, 5, -3, new Item.Properties()));
+        });
     }
 }

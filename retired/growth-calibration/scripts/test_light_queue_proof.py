@@ -1,5 +1,5 @@
 from pathlib import Path
-import json,subprocess,unittest,uuid,hashlib,zipfile,struct,shutil
+import json,subprocess,unittest,uuid,hashlib,zipfile,struct,shutil,tempfile
 from unittest.mock import patch
 import check_light_queue_proof as q
 
@@ -66,7 +66,7 @@ class LightQueueProofControls(unittest.TestCase):
   body=(q.ROOT/'scripts/verify_artifact.py').read_text();self.assertIn('"light-queue-proof" in name',body);self.assertIn('name.endswith(".wftq")',body)
   self.assertIn('run.properties["wild_fruit_trees.lightQueueProof"] == if (native && lightQueueProofEnabled) "true" else null',t)
  def test_log_exact_six_and_no_original_test_waiver(self):
-  out=q.ROOT/'build/source-queue-proof-controls'/('log-'+str(uuid.uuid4()));out.mkdir(parents=True);attempt=out/str(uuid.uuid4());attempt.mkdir();directory=attempt/'light-queue-proof';directory.mkdir();file=directory/'pipeline-v1.wftq'
+  out=Path(self.enterContext(tempfile.TemporaryDirectory(prefix='queue-receipt-')));attempt=out/str(uuid.uuid4());attempt.mkdir();directory=attempt/'light-queue-proof';directory.mkdir();file=directory/'pipeline-v1.wftq'
   (attempt/'light-queue-proof-classes.sha256').write_text('authored primitive control, not native classes\n');(attempt/'before-own-prepare.properties').write_text('authored primitive binding control, not Native acceptance\n')
   meta={'schema':'light-queue-proof-v1','profile':'light-queue-proof-v1-required29','nonce':attempt.name,'attemptDirectory':str(attempt),'sdkSha256':q.FORGE_SHA,'sourceDirty':'false','sourceCommit':'a'*40,'globalDrainProven':'false','incomplete':'true','globalCoverageIncomplete':'true','observations':'6','fixturePreparation':'exact3-native-ticking-v1','preparationSdkSha256':'e2de9240ce39af783a83bcd315445b84d675c01e4655f3ad55c163071ce15fee','preparationRuntimeSha256':'7922899a121a27f63a69a9ffe57470d8719cc52d239dfa9408e15d32a7b4c264'}
   for key,name in [('classHashSetSha256','light-queue-proof-classes.sha256'),('nativeInputReceiptSha256','before-own-prepare.properties')]:meta[key]=hashlib.sha256((attempt/name).read_bytes()).hexdigest()
@@ -77,8 +77,22 @@ class LightQueueProofControls(unittest.TestCase):
   cases=['LIGHT_QUEUE_PROOF_CASE case='+c+' observations=2 required=true'for c in ('SAME_CHUNK_STABLE_PRIORITY','CROSS_CHUNK_MIXED_PRIORITY','NEIGHBOR_PROPAGATION')]
   receipt='LIGHT_QUEUE_PROOF_RECEIPT path='+str(file)+' sha256='+digest+' records=12 incomplete=true inference=INCONCLUSIVE_NO_GLOBAL_ORDERING_PROOF'
   text='\n'.join(rows+cases+[receipt,'All 29 required tests passed'])
-  q.check_log(text)
+  original_open=open
+  with patch.object(q,'open',create=True,wraps=original_open) as opened:
+   q.check_log(text)
+   opened.assert_called_once()
   for bad in (text.replace('All 29','All 26'),text.replace('All 29','All 3'),text+'\n'+rows[0],text.replace(rows[0],''),text+'\n[00:00:01] [Server thread/ERROR] [test/]: Native original failure',text.replace(digest,'0'*64),text.replace('ordinal=1','ordinal=2'),text.replace('structural=PASS','structural=TIMEOUT'),text+'\n'+receipt):
    with self.assertRaises(AssertionError):q.check_log(bad)
+  dup=payload[:12+len(header)]+struct.pack('>I',len(records)+1)+payload[16+len(header):]+struct.pack('>i8q',len(records)+1,1,0,99,0,1,0,0,1)
+  file.write_bytes(dup)
+  with self.assertRaisesRegex(AssertionError,'unique issued native POST'):
+   q.check_log(text.replace(digest,hashlib.sha256(dup).hexdigest()).replace('records=12','records=13'))
+  with file.open('wb') as stream:stream.truncate(q.MAX_PAYLOAD_BYTES+1)
+  with self.assertRaisesRegex(AssertionError,'Payload bound/type'):
+   q.check_log(text)
+  file.unlink();file.symlink_to(attempt/'before-own-prepare.properties')
+  with patch.object(q,'open',create=True,wraps=original_open) as opened:
+   with self.assertRaisesRegex(AssertionError,'Symlink payload ancestry'):q.check_log(text)
+   opened.assert_not_called()
 
 if __name__=='__main__':unittest.main()

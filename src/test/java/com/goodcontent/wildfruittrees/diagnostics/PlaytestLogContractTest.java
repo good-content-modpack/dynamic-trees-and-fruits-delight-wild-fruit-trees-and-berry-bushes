@@ -9,9 +9,9 @@ import java.util.concurrent.atomic.AtomicLong;
 /** The same pure contract runs in each owning repository and can run via main without Minecraft. */
 public final class PlaytestLogContractTest {
     private static final class Capture implements PlaytestLog.Sink {
-        boolean debug = true, trace;
+        boolean debug = true, trace, status = true;
         final List<String> messages = new ArrayList<>();
-        public boolean enabled(String category, String level) { return level.equals("INFO") || (level.equals("TRACE") ? trace : debug); }
+        public boolean enabled(String category, String level) { return level.equals("INFO") ? status : (level.equals("TRACE") ? trace : debug); }
         public void write(String category, String level, String message) { messages.add(level + " " + message); }
     }
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
@@ -53,6 +53,35 @@ public final class PlaytestLogContractTest {
         String bounded = sink.messages.get(sink.messages.size() - 1);
         check(bounded.substring(bounded.indexOf("BC_PLAYTEST")).length() <= 2048, "record too long");
         check(bounded.contains("truncated=true"), "truncation not reported");
+    }
+    @Test public void tracesDoNotConsumeOrLeakRejectedContextWhileStatusIsDisabled() {
+        Capture sink = new Capture(); sink.trace = true; sink.status = false;
+        PlaytestLog log = new PlaytestLog("test_mod", sink, () -> 0L, new Properties());
+        log.trace("detail", "test", PlaytestLog.Context.server("private:dimension", 123), "observed", "test", () -> "");
+        check(sink.messages.isEmpty(), "disabled status sink was bypassed");
+        sink.status = true;
+        log.trace("detail", "test", PlaytestLog.Context.server("private:dimension", 123), "observed", "test", () -> "");
+        check(sink.messages.size() == 1 && sink.messages.get(0).contains("side=common")
+                && !sink.messages.get(0).contains("private:dimension"), "notice leaked rejected context or was lost");
+    }
+    @Test public void collisionsAndOversizedQuotedFieldsRemainParseable() {
+        Capture sink = new Capture(); AtomicLong now = new AtomicLong();
+        PlaytestLog log = new PlaytestLog("test_mod", sink, now::get, new Properties());
+        String prefix = "same".repeat(24);
+        log.event("a.b", "c", "common", "result", "r", () -> "");
+        log.event("a", "b.c", "common", "result", "r", () -> "");
+        log.event("a", "b", "common", "result", prefix + "x", () -> "");
+        log.event("a", "b", "common", "result", prefix + "y", () -> "");
+        check(log.aggregationKeys() == 4, "semantic keys merged");
+        log.reset("common");
+        String summary = sink.messages.get(sink.messages.size() - 1);
+        check(summary.contains("reason_0=3:a.b1:c1:r:1") && summary.contains("reason_1=1:a3:b.c1:r:1"), "tuple boundaries lost");
+        check(summary.contains(prefix + "x") && summary.contains(prefix + "y"), "long reasons lost identity");
+        log.event("a", "b", "common", "result", "r", () -> PlaytestLog.fields("early", "hi 🐝 \"there\"",
+                "discarded", " 🐝 \\\"".repeat(800)));
+        String record = sink.messages.get(sink.messages.size() - 1);
+        check(record.contains("early=\"hi 🐝 \\\"there\\\"\"") && !record.contains("discarded=")
+                && record.endsWith(" truncated=true"), "truncation split a quoted field or supplementary character");
     }
     @Test public void traceRequiresValidMatchingFocusAndExpiresWithoutRearming() {
         Capture sink = new Capture(); sink.trace = true;

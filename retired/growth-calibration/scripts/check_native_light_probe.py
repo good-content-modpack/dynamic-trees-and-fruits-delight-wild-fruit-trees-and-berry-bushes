@@ -2,11 +2,17 @@
 from pathlib import Path
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import uuid
 import zipfile
+
+if not __debug__:
+    raise RuntimeError('Retired archive validator requires Python without optimization (-O)')
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]/'scripts'))
 from coconut_mapping import class_info
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -158,6 +164,10 @@ def check_refmap(path):
     assert refmap['data'] == {'searge': expected}, 'Native probe mapping namespace disagreement'
 
 
+def runtime_classpath(classes, processor=None):
+    return os.pathsep.join(map(str, (classes, processor) if processor else (classes,)))
+
+
 def controls(processor=None):
     out = ROOT/'build/source-native-light-controls'/str(uuid.uuid4())
     out.mkdir(parents=True)
@@ -212,7 +222,7 @@ def controls(processor=None):
     check_required_annotations(classes)
     check_reserved_namespace(classes)
     check_codebook_subscriber(classes)
-    runtime = str(classes) + (':'+str(processor) if processor else '')
+    runtime = runtime_classpath(classes, processor)
     for name in ('NativeLightTraceSelfTest', 'com.goodcontent.wildfruittrees.gametest.StateCodebookSelfTest', 'com.goodcontent.wildfruittrees.gametest.KiwiStateSelectionSelfTest'):
         result = subprocess.run(['java', '-cp', runtime, name, str(out)], capture_output=True, text=True, timeout=15)
         (out/(name.rsplit('.', 1)[-1]+'.log')).write_text(result.stdout+result.stderr)

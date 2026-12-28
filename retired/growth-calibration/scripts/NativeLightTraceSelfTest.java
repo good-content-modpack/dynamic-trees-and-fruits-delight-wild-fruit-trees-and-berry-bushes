@@ -96,7 +96,8 @@ public final class NativeLightTraceSelfTest {
             }
             check(output.size() == 0, "IO inside original loop");
             OriginalLightTrace.skyEnter(41);
-            Thread worker = new Thread(() -> { for (int i = 0; i < 32; i++) OriginalLightTrace.published(41); });
+            Object publishingSession = OriginalLightTrace.publicationToken();
+            Thread worker = new Thread(() -> { for (int i = 0; i < 32; i++) OriginalLightTrace.published(publishingSession,41); });
             worker.start(); worker.join(); // Test harness only; production observer has no wait/barrier.
             OriginalLightTrace.skyReturn(41, 123L, 9);
             OriginalLightTrace.write(123L, 12, 13, true);
@@ -136,7 +137,8 @@ public final class NativeLightTraceSelfTest {
             check(output.toString().contains("overflow=true"), "pulse overflow concealed");
             output.reset();
             OriginalLightTrace.begin("orange", 7); OriginalLightTrace.pulse(4096);
-            for (int i = 0; i < 17; i++) OriginalLightTrace.published(i);
+            Object overflowSession = OriginalLightTrace.publicationToken();
+            for (int i = 0; i < 17; i++) OriginalLightTrace.published(overflowSession,i);
             OriginalLightTrace.finish();
             check(output.toString().contains("overflow=true"), "storage overflow concealed");
             check(output.toString().lines().filter(line -> line.startsWith("ORIGINAL_LIGHT_STORAGE ")).count() == 16, "unbounded storage IDs");
@@ -144,7 +146,7 @@ public final class NativeLightTraceSelfTest {
             check(!OriginalLightTrace.ownerActive(), "extra seed admitted");
             // Opt-in actual redirect bodies: exact-once forwarding, paired BEGIN/RETURN,
             // and original throwing invocation leaves a diagnostic-incomplete scope only.
-            var attempt = java.nio.file.Path.of(args[0]).resolve(java.util.UUID.randomUUID().toString());
+            var attempt = java.nio.file.Path.of(args[0]).toAbsolutePath().normalize().resolve(java.util.UUID.randomUUID().toString());
             java.nio.file.Files.createDirectory(attempt);
             var bindings = new java.util.Properties();
             bindings.setProperty("nonce", attempt.getFileName().toString());

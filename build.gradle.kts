@@ -1,4 +1,6 @@
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.Properties
 import java.util.UUID
@@ -13,7 +15,12 @@ plugins {
 val retiredGrowthProperties = setOf("optionalGrowthCalibration", "optionalGrowthCalibrationForms",
     "growthFixtureVersion", "growthFixtureScope", "growthFixtureControl", "growthDiagnostics",
     "originalEventTrace", "originalEventTraceScope", "lightQueueProof")
-require(retiredGrowthProperties.none { project.hasProperty(it) }) {
+val retiredPropertyNames = retiredGrowthProperties + retiredGrowthProperties.map { "wild_fruit_trees.$it" } +
+    setOf("wild_fruit_trees.calibration.forms")
+fun hasRetiredJvmFlag(args: Iterable<String>): Boolean = args.any { argument ->
+    argument.startsWith("-D") && argument.substring(2).substringBefore('=').trim() in retiredPropertyNames
+}
+require(retiredPropertyNames.none { name -> project.hasProperty(name) || System.getProperty(name) != null }) {
     "RETIRED: adult-size/manual-growth-pulse calibration and associated diagnostics"
 }
 group = "com.goodcontent"
@@ -21,14 +28,11 @@ version = property("mod_version") as String
 base { archivesName.set("dynamic-trees-and-fruits-delight-wild-fruit-trees-and-berry-bushes") }
 java { toolchain.languageVersion.set(JavaLanguageVersion.of(17)) }
 val nativeAttempts = project.file("run-gametest/attempts").toPath()
-require(!Files.isSymbolicLink(nativeAttempts) && !Files.isSymbolicLink(nativeAttempts.parent)) { "Native attempt ancestry must not be a symlink" }
-Files.createDirectories(nativeAttempts)
 val requestedAttempt = providers.gradleProperty("nativeGameTestAttemptId").orNull
 val nativeAttemptId = requestedAttempt?.let {
     UUID.fromString(it).toString().also { canonical -> require(canonical == it) { "Noncanonical native attempt UUID" } }
 } ?: UUID.randomUUID().toString()
-val nativeAttempt = Files.createDirectory(nativeAttempts.resolve(nativeAttemptId)).toFile()
-logger.lifecycle("Native GameTest fresh UUID admitted: $nativeAttemptId; existing world=false")
+val nativeAttempt = nativeAttempts.resolve(nativeAttemptId).toFile()
 minecraft {
     mappings("official", "1.20.1")
     copyIdeResources = true
@@ -45,6 +49,7 @@ minecraft {
         create("gameTestServer") {
             workingDirectory(nativeAttempt)
             property("forge.enabledGameTestNamespaces", "wild_fruit_trees")
+            property("wild_fruit_trees.fixture.registerTools", "true")
             property("wild_fruit_trees.fixture.tconstruct", (!project.hasProperty("withoutTConFixture")).toString())
             property("wild_fruit_trees.fixture.ars_nouveau", (!project.hasProperty("withoutArsFixture")).toString())
             property("wild_fruit_trees.fixture.wild_addons", (!project.hasProperty("withoutWildAddonsFixture")).toString())
@@ -110,16 +115,36 @@ val prepareMixinResources by tasks.registering(Copy::class) {
 sourceSets.main { resources.srcDir(prepareMixinResources) }
 tasks.test { useJUnitPlatform() }
 tasks.named<Jar>("jar") {
+    destinationDirectory.set(layout.buildDirectory.dir("intermediates/jar"))
     exclude("com/goodcontent/wildfruittrees/gametest/**", "gameteststructures/**", "**/*native-light*", "**/*original-events*", "**/*.wftord", "**/*light-queue-proof*", "**/*.wftq", "**/*growth-v2*")
     filesMatching("wild_fruit_trees.refmap.json") { duplicatesStrategy = DuplicatesStrategy.EXCLUDE }
     manifest { attributes("Implementation-Version" to project.version) }
     finalizedBy("reobfJar")
 }
-val stageRuntimeJar by tasks.registering(Copy::class) {
+val reobfuscatedRuntime = layout.buildDirectory.file("reobfJar/output.jar")
+tasks.matching { it.name == "reobfJar" }.configureEach {
+    outputs.file(reobfuscatedRuntime)
+    outputs.upToDateWhen { false } // Forge's remapper also rewrites its working input JAR.
+    doFirst { Files.deleteIfExists(reobfuscatedRuntime.get().asFile.toPath()) }
+}
+val stagedRuntime = layout.buildDirectory.file(base.archivesName.map { "libs/$it-${project.version}.jar" })
+val stageRuntimeJar by tasks.registering {
     dependsOn("reobfJar")
-    from(layout.buildDirectory.file("reobfJar/output.jar"))
-    into(layout.buildDirectory.dir("libs"))
-    rename { "${base.archivesName.get()}-$version.jar" }
+    inputs.file(reobfuscatedRuntime)
+    outputs.file(stagedRuntime)
+    doLast {
+        val source = reobfuscatedRuntime.get().asFile.toPath()
+        check(Files.isRegularFile(source,LinkOption.NOFOLLOW_LINKS) && Files.size(source) > 0) {
+            "Required Forge reobfuscation output missing: $source"
+        }
+        val artifact = stagedRuntime.get().asFile.toPath()
+        Files.createDirectories(artifact.parent)
+        val temporary = Files.createTempFile(artifact.parent,".wild-fruit-runtime-",".part")
+        try {
+            Files.copy(source,temporary,StandardCopyOption.REPLACE_EXISTING)
+            Files.move(temporary,artifact,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE)
+        } finally { Files.deleteIfExists(temporary) }
+    }
 }
 tasks.named("assemble") { dependsOn(stageRuntimeJar) }
 val syncGameTestStructures by tasks.registering(Copy::class) {
@@ -127,7 +152,7 @@ val syncGameTestStructures by tasks.registering(Copy::class) {
     into(nativeAttempt.resolve("gameteststructures"))
 }
 val prepareGameTestFiles by tasks.registering(Copy::class) {
-    from("src/gametest/fixture")
+    from("src/gametest/fixture") { include("defaultconfigs/dynamictrees-server.toml", "server.properties") }
     // Optional pack-owned flat tree rules, never bundled in the mod.
     providers.gradleProperty("overworldFruitRules").orNull?.let { path ->
         val rules = project.file(path)
@@ -135,23 +160,31 @@ val prepareGameTestFiles by tasks.registering(Copy::class) {
         from(rules) { into("trees/minecraft/world_gen") }
     }
     into(nativeAttempt)
+    // The same task owns both creation and canonical seed serialization.
+    doLast {
+        val path = nativeAttempt.resolve("server.properties").toPath()
+        check(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) { "Missing owned GameTest server.properties" }
+        val properties = Properties()
+        Files.newInputStream(path).use(properties::load)
+        properties.setProperty("level-seed", "8675309")
+        val staged = Files.createTempFile(path.parent, ".server-properties-", ".part")
+        try {
+            Files.newOutputStream(staged).use { properties.store(it, "Owned GameTest server settings") }
+            Files.move(staged, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally { Files.deleteIfExists(staged) }
+    }
 }
 val resetGameTestWorld by tasks.registering {
     doLast { check(!nativeAttempt.resolve("world").exists()) { "Refusing existing native world; retain the entire prior attempt" } }
 }
-val configureGameTestWorldSeed by tasks.registering {
-    dependsOn(prepareGameTestFiles)
-    doLast {
-        val properties = nativeAttempt.resolve("server.properties")
-        val seedLine = "level-seed=8675309"
-        val lines = if (properties.isFile) properties.readLines() else emptyList()
-        val updated = lines.map { if (it.startsWith("level-seed=")) seedLine else it }.toMutableList()
-        if (lines.none { it.startsWith("level-seed=") }) updated += seedLine
-        properties.writeText(updated.joinToString("\n", postfix = "\n"))
-    }
-}
 val verifyNativeRunConfigGuard by tasks.registering {
     doLast {
+        require(generateSequence(nativeAttempts) { it.parent }.none { Files.isSymbolicLink(it) }) {
+            "Native attempt ancestry must not be a symlink"
+        }
+        Files.createDirectories(nativeAttempts)
+        Files.createDirectory(nativeAttempts.resolve(nativeAttemptId))
+        logger.lifecycle("Native GameTest fresh UUID admitted: $nativeAttemptId; existing world=false")
         minecraft.runs.forEach { run ->
             val native = run.name == "gameTestServer"
             val expectedSources = mutableSetOf(sourceSets.main.get())
@@ -167,7 +200,10 @@ val verifyNativeRunConfigGuard by tasks.registering {
                 expectedSources.add(timing)
             }
             check(run.allSources.toSet() == expectedSources && run.mods.getByName("wild_fruit_trees").sources.toSet() == expectedSources) { "Native/ordinary classpath drift" }
-            check(run.properties.keys.none { key -> retiredGrowthProperties.any { key == "wild_fruit_trees.$it" } || key == "wild_fruit_trees.calibration.forms" }) { "Retired calibration property injected" }
+            check((run.properties["wild_fruit_trees.fixture.registerTools"] == "true") == native) { "Test tools escaped their native RunConfig" }
+            check(run.properties.keys.none { it in retiredPropertyNames } && !hasRetiredJvmFlag(run.jvmArgs.map { it.toString() })) {
+                "Retired calibration property injected"
+            }
             if (native) {
                 check(file(run.workingDirectory).canonicalFile == nativeAttempt.canonicalFile) { "Native directory drift" }
                 check(run.properties["forge.enabledGameTestNamespaces"] == "wild_fruit_trees") { "Native namespace drift" }
@@ -199,11 +235,18 @@ val verifyNativeRunConfigGuard by tasks.registering {
         }
     }
 }
-listOf(syncGameTestStructures, prepareGameTestFiles, resetGameTestWorld, configureGameTestWorldSeed).forEach {
+listOf(syncGameTestStructures, prepareGameTestFiles, resetGameTestWorld).forEach {
     it.configure { dependsOn(verifyNativeRunConfigGuard) }
 }
 tasks.matching { it.name.startsWith("prepareRunGameTestServer") }.configureEach {
-    dependsOn(syncGameTestStructures, prepareGameTestFiles, resetGameTestWorld, configureGameTestWorldSeed)
+    dependsOn(syncGameTestStructures, prepareGameTestFiles, resetGameTestWorld)
+}
+tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configureEach {
+    doFirst {
+        check(!hasRetiredJvmFlag(allJvmArgs) && systemProperties.keys.none { it in retiredPropertyNames }) {
+            "RETIRED: native launch carries a retired calibration property"
+        }
+    }
 }
 val verifyScripts by tasks.registering(Exec::class) {
     commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py")

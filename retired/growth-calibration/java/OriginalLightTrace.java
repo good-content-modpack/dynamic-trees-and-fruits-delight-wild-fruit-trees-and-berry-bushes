@@ -18,7 +18,8 @@ public final class OriginalLightTrace {
         Session s = active;
         return s != null && s.owner == Thread.currentThread().getId();
     }
-    public static boolean publicationActive() { return active != null; }
+    public static boolean publicationActive() { return publicationToken() != null; }
+    public static Object publicationToken() { return active; }
 
     public static void begin(String fruit, int sample) {
         if (!Boolean.getBoolean("wild_fruit_trees.growthDiagnostics")) return;
@@ -79,9 +80,8 @@ public final class OriginalLightTrace {
         s.record(SKY, pos, value, storageIdentity, s.skySlot, s.skyBefore, after);
         OrderedEvents.sky(pos, value, storageIdentity, s.skyBefore, after);
     }
-    public static void published(int storageIdentity) {
-        Session s = active;
-        if (s == null) return;
+    public static void published(Object token, int storageIdentity) {
+        if (!(token instanceof Session s) || s != active) return;
         int slot = s.storage(storageIdentity);
         if (slot < 0) return;
         long version = s.versions.get(slot);

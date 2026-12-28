@@ -1,11 +1,17 @@
 from pathlib import Path
+import os
+import shutil
 import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
 from check_calibration_log import FORMS, PROFILES, check, ordinals
 
 ROOT = Path(__file__).resolve().parents[1]
+HISTORICAL_BUILD = (ROOT/'build.gradle.kts').is_file() and (ROOT/'src/main/java').is_dir()
+ACTIVE_FIXTURES = ROOT.parents[1]/'src/main/java/com/goodcontent/wildfruittrees/gametest'
 
 
 def synthetic(profile):
@@ -22,19 +28,40 @@ def synthetic(profile):
     return '\n'.join(lines + ['1 GAME TESTS COMPLETE', 'All 1 required tests passed'])
 
 
+def java17_tools():
+    home = os.environ.get('JAVA_HOME')
+    search = str(Path(home)/'bin') if home else os.environ.get('PATH','')
+    tools = tuple(shutil.which(name, path=search) for name in ('javac', 'java'))
+    if any(tool is None for tool in tools):
+        raise RuntimeError('JDK 17 prerequisite: set JAVA_HOME or put both javac and java on PATH')
+    return tools
+
+
 class CalibrationProfiles(unittest.TestCase):
+    def test_java_tool_resolution_prefers_configured_root_and_fails_clearly(self):
+        with patch.dict(os.environ, {'JAVA_HOME': '/alternate/jdk'}), patch.object(shutil, 'which', side_effect=('/portable/javac','/portable/java')) as which:
+            self.assertEqual(('/portable/javac','/portable/java'), java17_tools())
+            self.assertTrue(all(call.kwargs['path'] == str(Path('/alternate/jdk')/'bin') for call in which.call_args_list))
+        with patch.object(shutil, 'which', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, 'JDK 17 prerequisite'):
+                java17_tools()
+
+    def test_malformed_mean_is_a_protocol_failure(self):
+        for malformed in ('.', '8..0', '8.0.0'):
+            with self.subTest(mean=malformed):
+                self.assertIn('Malformed per-form mean', check('ancient', synthetic('ancient').replace('meanPulses=8.0', 'meanPulses='+malformed)))
+
     def test_pure_java_original_canonical_indices_and_rng_recipes(self):
-        out = ROOT/'build/source-calibration-controls'/str(uuid.uuid4())
-        out.mkdir(parents=True)
-        sdk = Path('/home/dev/.sdkman/candidates/java/current/bin')
-        sources = [ROOT/'src/main/java/com/goodcontent/wildfruittrees/gametest/CalibrationPlan.java',
+        out = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='source-calibration-controls-')))
+        javac, java = java17_tools()
+        sources = [ROOT/'java/CalibrationPlan.java',
                    ROOT/'scripts/CalibrationPlanSelfTest.java',
-                   ROOT/'src/main/java/com/goodcontent/wildfruittrees/gametest/CoconutArchitecture.java',
+                   ACTIVE_FIXTURES/'CoconutArchitecture.java',
                    ROOT/'scripts/CoconutArchitectureSelfTest.java']
-        compiled = subprocess.run([str(sdk/'javac'), '-proc:none', '-d', str(out), *map(str, sources)], capture_output=True, text=True)
+        compiled = subprocess.run([javac, '--release', '17', '-proc:none', '-d', str(out), *map(str, sources)], capture_output=True, text=True)
         (out/'javac.log').write_text(compiled.stdout + compiled.stderr)
         self.assertEqual(compiled.returncode, 0, compiled.stderr)
-        ran = subprocess.run([str(sdk/'java'), '-cp', str(out), 'com.goodcontent.wildfruittrees.gametest.CalibrationPlanSelfTest'], capture_output=True, text=True)
+        ran = subprocess.run([java, '-cp', str(out), 'com.goodcontent.wildfruittrees.gametest.CalibrationPlanSelfTest'], capture_output=True, text=True)
         (out/'recipes.log').write_text(ran.stdout + ran.stderr)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         rows = [line.split() for line in ran.stdout.splitlines()]
@@ -43,7 +70,7 @@ class CalibrationProfiles(unittest.TestCase):
             expected = [(FORMS[o], str(o*8+s), str(s), str(12345+104729*s), str(54321+104729*s))
                         for o in PROFILES[profile] for s in range(8)]
             self.assertEqual([tuple(x[1:]) for x in rows if x[0] == profile], expected)
-        coconut = subprocess.run([str(sdk/'java'), '-cp', str(out), 'com.goodcontent.wildfruittrees.gametest.CoconutArchitectureSelfTest'], capture_output=True, text=True)
+        coconut = subprocess.run([java, '-cp', str(out), 'com.goodcontent.wildfruittrees.gametest.CoconutArchitectureSelfTest'], capture_output=True, text=True)
         (out/'coconut-endpoint-controls.log').write_text(coconut.stdout + coconut.stderr)
         self.assertEqual(coconut.returncode, 0, coconut.stderr)
         print('Retained pure JDK profile controls:', out)
@@ -121,11 +148,12 @@ class CalibrationProfiles(unittest.TestCase):
                      ['--nogui'] + list(reversed(sdk)),
                      [a.replace('47.4.13', '47.4.14') for a in sdk] + ['--nogui']):
             self.assertFalse(valid(args))
-        for path in ('build.gradle.kts', 'gradle/finite-calibration-model.init.gradle'):
+        for path in (('build.gradle.kts', 'finite-calibration-model.init.gradle') if HISTORICAL_BUILD
+                     else ('finite-calibration-model.init.gradle',)):
             text = (ROOT/path).read_text()
             for token in ('pinnedSdkArgs', 'forgegametestserveruserdev', '20230612.114412'):
                 self.assertIn(token, text)
-        init = (ROOT/'gradle/finite-calibration-model.init.gradle').read_text()
+        init = (ROOT/'finite-calibration-model.init.gradle').read_text()
         for args in (sdk + ['--nogui'], expected + existing_mixin,
                      sdk + ['--nogui', '--mixin.config', 'wrong.mixins.json'],
                      sdk + ['--mixin.config', '--nogui', 'wild_fruit_trees.mixins.json'],
@@ -137,6 +165,7 @@ class CalibrationProfiles(unittest.TestCase):
         self.assertIn("nativeTask.mainClass.orNull != 'cpw.mods.bootstraplauncher.BootstrapLauncher'", init)
         self.assertIn('StandardOpenOption.CREATE_NEW', init)
 
+    @unittest.skipUnless(HISTORICAL_BUILD, 'historical native Gradle project was not retained')
     def test_main_matrix_and_native_physics_guards_remain(self):
         source = (ROOT/'src/main/java/com/goodcontent/wildfruittrees/gametest/OptionalGrowthCalibration.java').read_text()
         self.assertIn('probe(h, CalibrationPlan.select("all"), 0, true)', source)
@@ -162,6 +191,7 @@ class CalibrationProfiles(unittest.TestCase):
         self.assertIn('actualFixture.$name', build)
         self.assertIn('dependsOn("reobfJar", verifyGrowthReferences)', build)
 
+    @unittest.skipUnless(HISTORICAL_BUILD, 'historical native GameTest registration was not retained')
     def test_acceptance_probe_owns_native_ticking_and_original_helper_deadline(self):
         source = (ROOT/'src/main/java/com/goodcontent/wildfruittrees/gametest/OptionalGrowthCalibration.java').read_text()
         consumer = (ROOT/'src/main/java/com/goodcontent/wildfruittrees/gametest/OptionalTreeGameTests.java').read_text()
@@ -202,14 +232,15 @@ class CalibrationProfiles(unittest.TestCase):
                             for dx, dz in ((0, 1), (-1, 0), (0, -1), (1, 0))
                             for d in range(1, 4) for h in range(2, 5)))
         self.assertTrue(any(not eligible(x, 3, 0, 0) for x in range(16)))
-        fixture = (ROOT/'src/main/java/com/goodcontent/wildfruittrees/gametest/CactusNativeFixture.java').read_text()
+        fixture = (ACTIVE_FIXTURES/'CactusNativeFixture.java').read_text()
         self.assertIn('CactusBranchBlock.CactusThickness.BRANCH', fixture)
         self.assertIn('CoordUtils.coordHashCode(tip.above(), 0) & 6', fixture)
-        consumer = (ROOT/'src/main/java/com/goodcontent/wildfruittrees/gametest/OptionalTreeGameTests.java').read_text()
+        consumer = (ACTIVE_FIXTURES/'OptionalTreeGameTests.java').read_text()
         for token in ('CactusNativeFixture.fruitingArm(level, pos, tree)', 'Invalid native geometry spent allowance',
                       'Empty allowance placed native product', 'Native placements and allowance debits disagree'):
             self.assertIn(token, consumer)
 
+    @unittest.skipUnless(HISTORICAL_BUILD, 'historical native callback body was not retained')
     def test_legacy_witnesses_are_read_only_and_outside_measured_loop(self):
         witness = (ROOT/'src/main/java/com/goodcontent/wildfruittrees/gametest/LegacyGrowthWitness.java').read_text()
         source = (ROOT/'src/main/java/com/goodcontent/wildfruittrees/gametest/GrowthRateGameTests.java').read_text()
@@ -233,6 +264,7 @@ class CalibrationProfiles(unittest.TestCase):
         self.assertIn('v2 ? GrowthFixtureV2::start : GrowthRateGameTests::nativeFreshGrowthCalibration', source)
         self.assertIn('if (branch.getRadius(level.getBlockState(root.above())) == tree.getMaxBranchRadius())', loop)
 
+    @unittest.skipUnless(HISTORICAL_BUILD, 'historical native Gradle project was not retained')
     def test_release_binding_is_unused_and_calibration_remains_isolated(self):
         build = (ROOT/'build.gradle.kts').read_text()
         self.assertEqual(1, build.count('System.getenv("BC_CUSTOM_MOD_JAR_DIR")'))

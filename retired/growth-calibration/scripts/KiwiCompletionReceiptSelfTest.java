@@ -6,7 +6,7 @@ import java.util.*;
 /** Synthetic binding/comparison negatives, NOT native history or authentication. */
 public final class KiwiCompletionReceiptSelfTest {
     public static void main(String[] args) throws Exception {
-        Path root=Path.of(args[0]).toAbsolutePath(); Files.createDirectories(root);
+        Path root=Path.of(args[0]).toAbsolutePath().normalize(); Files.createDirectories(root);
         Path attempt=root.resolve(UUID.randomUUID().toString()); Files.createDirectory(attempt);
         Path events=attempt.resolve("original-events"); Files.createDirectory(events);
         Properties p=OrderedEventsSelfTest.metadata();
@@ -45,6 +45,13 @@ public final class KiwiCompletionReceiptSelfTest {
             Properties bad=new Properties(); bad.putAll(capture.metadata()); bad.setProperty(key,"different");
             OrderedEventsSelfTest.rejects(()->OriginalEventCompare.compare(capture,new OrderedEvents.Capture(bad,capture.rows(),capture.count())));
         }
-        System.out.println("PASS kiwi exact scope/receipt/marker/source/dictionary and cross-profile negatives; NOT native acceptance");
+        Files.writeString(attempt.resolve("original-events-bindings.properties"),"malformed=\\u00ZZ\n");
+        var launcher=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java");
+        String hash=OriginalEventCompare.hash(positive);
+        var cli=new ProcessBuilder(launcher.toString(),"-cp",System.getProperty("java.class.path"),KiwiOriginalEventCompare.class.getName(),
+                trace.toString(),positive.toString(),hash,trace.toString(),positive.toString(),hash).redirectErrorStream(true).start();
+        String output=new String(cli.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+        OrderedEventsSelfTest.check(cli.waitFor()==2&&output.contains("INCONCLUSIVE_INVALID_OR_INCOMPLETE malformed scope binding properties"),"CLI controlled rejection: "+output);
+        System.out.println("PASS kiwi exact scope/receipt/marker/source/dictionary, malformed property status and cross-profile negatives; NOT native acceptance");
     }
 }

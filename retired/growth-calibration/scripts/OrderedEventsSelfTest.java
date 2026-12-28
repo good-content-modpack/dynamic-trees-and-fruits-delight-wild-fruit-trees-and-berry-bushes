@@ -9,21 +9,37 @@ public final class OrderedEventsSelfTest {
     static void check(boolean value,String why){if(!value)throw new AssertionError(why);}
     interface Throwing{void run()throws Exception;}
     static void rejects(Throwing action)throws Exception{try{action.run();throw new AssertionError("expected rejection");}catch(IOException expected){}}
-    static Properties metadata(){Properties p=new Properties();for(String k:List.of("format","sample","profile","sourceCommit","classHashSetSha256","dictSchema","dictScope","dictDigest","dictComplete"))p.setProperty(k,"same");p.setProperty("incomplete","false");return p;}
-    static OrderedEvents.Scope scenario(int value,boolean adequate,long request,boolean writeFirst){
+    static Properties metadata(){Properties p=new Properties();for(String k:List.of("format","sample","profile","sourceCommit","classHashSetSha256","dictSchema","dictScope","dictDigest","dictComplete"))p.setProperty(k,"same");p.setProperty("incomplete","false");p.setProperty("dictSchema","original-state-v1");p.setProperty("dictScope","original-orange-blocks-v1");p.setProperty("dictComplete","true");p.setProperty("dictDigest","c".repeat(64));p.setProperty("observedSpecies","orange");p.setProperty("traceScope","orange-v1");return p;}
+    static OrderedEvents.Scope scenario(int value,boolean adequate,long request,boolean writeFirst){return scenario(value,adequate,request,writeFirst,10,false);}
+    static OrderedEvents.Scope scenario(int value,boolean adequate,long request,boolean writeFirst,long queryPos,boolean nextEvaluation){
         var s=new OrderedEvents.Scope(1,128,4);s.pulse=1;
         if(writeFirst)s.begin(OrderedEvents.WRITE_HEAD,20,request);
-        s.begin(OrderedEvents.BRIGHT_BEGIN,10,0);s.add(OrderedEvents.SKY,10,value,123,456,s.top(),s.parent());s.end(OrderedEvents.BRIGHT_END,10,value,0,0);
-        s.add(OrderedEvents.ADEQUATE,10,adequate?1:0,0,0,s.top(),s.parent());
+        s.begin(OrderedEvents.BRIGHT_BEGIN,queryPos,0);s.add(OrderedEvents.SKY,queryPos,value,123,456,s.top(),s.parent());s.end(OrderedEvents.BRIGHT_END,queryPos,value,0,0);
+        if(nextEvaluation){s.begin(OrderedEvents.BRIGHT_BEGIN,queryPos,0);s.end(OrderedEvents.BRIGHT_END,queryPos,15,0,0);}
+        s.add(OrderedEvents.ADEQUATE,queryPos,adequate?1:0,0,0,s.top(),s.parent());
         if(!writeFirst)s.begin(OrderedEvents.WRITE_HEAD,20,request);
         s.end(OrderedEvents.WRITE_RETURN,20,1,request,5);s.add(OrderedEvents.STOP,0,0,0,0,0,0);return s;
     }
+    static OrderedEvents.Capture capture(OrderedEvents.Scope s){return new OrderedEvents.Capture(metadata(),s.rows,s.count);}
     static void save(Path p,OrderedEvents.Scope s,Properties meta)throws Exception{OrderedEvents.write(p,meta,s.rows,s.count,s.worker,0,new int[0]);}
     public static void main(String[] args)throws Exception{
-        Path root=Path.of(args[0]);Files.createDirectories(root);
+        Path root=Path.of(args[0]).toAbsolutePath().normalize();Files.createDirectories(root);
         var a=scenario(4,false,10,false);var b=scenario(15,true,11,false);Path ap=root.resolve("a.bin"),bp=root.resolve("b.bin");save(ap,a,metadata());save(bp,b,metadata());
         var ar=OrderedEvents.read(ap);var br=OrderedEvents.read(bp);
         check(OriginalEventCompare.compare(ar,br).startsWith("MECHANISM_SUPPORT"),"query/adequacy/HEAD positive");
+        var negativeX=scenario(4,false,10,false,-1,false);var negativeY=scenario(15,true,11,false,-1,false);
+        check(OriginalEventCompare.compare(capture(negativeX),capture(negativeY)).startsWith("MECHANISM_SUPPORT"),"packed (-1,-1,-1) is a real position");
+        var nextX=scenario(4,false,10,false,10,true);var nextY=scenario(15,true,11,false,10,true);
+        check(OriginalEventCompare.compare(capture(nextX),capture(nextY)).startsWith("INCONCLUSIVE_NO_MATCHING_ADEQUACY_CHANGE"),"a later evaluation cannot explain the current divergence");
+        for(int later:new int[]{3,4}){
+            var laterX=scenario(4,false,10,false);var laterY=scenario(15,true,11,false);
+            for(int i=later;i<laterX.count;i++){laterX.rows[8*i+1]=2;laterY.rows[8*i+1]=2;}
+            OrderedEvents.validate(laterX.rows,laterX.count);OrderedEvents.validate(laterY.rows,laterY.count);
+            check(OriginalEventCompare.compare(capture(laterX),capture(laterY)).startsWith("INCONCLUSIVE"),"do not attribute a later pulse: "+later);
+        }
+        long[] highBits=a.rows.clone();highBits[8] |= 1L<<32;
+        Path high=root.resolve("noncanonical.bin");OrderedEvents.write(high,metadata(),highBits,a.count,a.worker,0,new int[0]);
+        rejects(()->OrderedEvents.read(high));
         byte[] bytes=Files.readAllBytes(ap);rejects(()->save(ap,a,metadata()));check(Arrays.equals(bytes,Files.readAllBytes(ap)),"CREATE_NEW cannot replace");
         byte[] corrupt=bytes.clone();corrupt[30]^=1;Path bad=root.resolve("bad-sha.bin");Files.write(bad,corrupt,StandardOpenOption.CREATE_NEW);rejects(()->OrderedEvents.read(bad));
         Path cut=root.resolve("truncated.bin");Files.write(cut,Arrays.copyOf(bytes,bytes.length-1),StandardOpenOption.CREATE_NEW);rejects(()->OrderedEvents.read(cut));

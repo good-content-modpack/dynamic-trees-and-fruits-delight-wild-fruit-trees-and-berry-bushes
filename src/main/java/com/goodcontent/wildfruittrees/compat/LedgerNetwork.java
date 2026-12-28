@@ -22,7 +22,7 @@ import java.util.Optional;
 @Mod.EventBusSubscriber(modid = WildFruitTrees.MOD_ID)
 public final class LedgerNetwork {
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-        new ResourceLocation(WildFruitTrees.MOD_ID, "root_provenance"), () -> "1", "1"::equals, "1"::equals);
+        new ResourceLocation(WildFruitTrees.MOD_ID, "root_provenance"), () -> "2", "2"::equals, "2"::equals);
     private record Snapshot(ResourceLocation dimension, int x, int z, boolean reset, List<BlockPos> roots) {
         void encode(FriendlyByteBuf buffer) {
             buffer.writeResourceLocation(dimension); buffer.writeInt(x); buffer.writeInt(z); buffer.writeBoolean(reset);
@@ -42,8 +42,20 @@ public final class LedgerNetwork {
             return new Snapshot(dimension, x, z, reset, roots);
         }
     }
+    private record Delta(ResourceLocation dimension, BlockPos root, boolean inherited) {
+        void encode(FriendlyByteBuf buffer) {
+            buffer.writeResourceLocation(dimension); buffer.writeBlockPos(root); buffer.writeBoolean(inherited);
+        }
+        static Delta decode(FriendlyByteBuf buffer) {
+            return new Delta(buffer.readResourceLocation(), buffer.readBlockPos(), buffer.readBoolean());
+        }
+    }
     static {
         CHANNEL.registerMessage(0, Snapshot.class, Snapshot::encode, Snapshot::decode, (packet, context) -> {
+            context.get().enqueueWork(() -> ClientState.accept(packet));
+            context.get().setPacketHandled(true);
+        }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(1, Delta.class, Delta::encode, Delta::decode, (packet, context) -> {
             context.get().enqueueWork(() -> ClientState.accept(packet));
             context.get().setPacketHandled(true);
         }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
@@ -79,27 +91,26 @@ public final class LedgerNetwork {
         }
     }
     public static void changed(ServerLevel level, BlockPos root, boolean inherited) {
-        if (level.hasChunkAt(root)) for (var packet : snapshots(level, root.getX() >> 4, root.getZ() >> 4))
-            CHANNEL.send(PacketDistributor.TRACKING_CHUNK.with(() -> level.getChunkAt(root)), packet);
+        var chunk = level.getChunkSource().getChunkNow(root.getX() >> 4, root.getZ() >> 4);
+        if (chunk == null) return;
+        if (inherited && !RootLedger.inherited(level, root, RootLedger.speciesAt(level, root))) return;
+        CHANNEL.send(PacketDistributor.TRACKING_CHUNK.with(() -> chunk),
+                new Delta(level.dimension().location(), root, inherited));
     }
     public static boolean inherited(Level level, BlockPos root) { return ClientState.contains(level, root); }
 
     @Mod.EventBusSubscriber(modid = WildFruitTrees.MOD_ID, value = Dist.CLIENT)
     public static final class ClientState {
-        private static final java.util.Map<ResourceLocation, java.util.Set<Long>> ROOTS = new java.util.HashMap<>();
+        private static final RootClientIndex ROOTS = new RootClientIndex();
         static void accept(Snapshot packet) {
-            var roots = ROOTS.computeIfAbsent(packet.dimension, key -> new java.util.HashSet<>());
-            if (packet.reset) roots.removeIf(pos -> { var p = BlockPos.of(pos); return (p.getX() >> 4) == packet.x && (p.getZ() >> 4) == packet.z; });
-            packet.roots.forEach(pos -> roots.add(pos.asLong()));
+            ROOTS.page(packet.dimension, packet.x, packet.z, packet.reset, packet.roots);
         }
-        static boolean contains(Level level, BlockPos root) {
-            return ROOTS.getOrDefault(level.dimension().location(), java.util.Set.of()).contains(root.asLong());
-        }
+        static void accept(Delta packet) { ROOTS.change(packet.dimension, packet.root, packet.inherited); }
+        static boolean contains(Level level, BlockPos root) { return ROOTS.contains(level.dimension().location(), root); }
         @SubscribeEvent public static void unload(ChunkEvent.Unload event) {
             if (event.getLevel() instanceof Level level && level.isClientSide) {
                 var pos = event.getChunk().getPos();
-                var roots = ROOTS.get(level.dimension().location());
-                if (roots != null) roots.removeIf(key -> { var p = BlockPos.of(key); return (p.getX() >> 4) == pos.x && (p.getZ() >> 4) == pos.z; });
+                ROOTS.unload(level.dimension().location(), pos.x, pos.z);
             }
         }
         @SubscribeEvent public static void disconnect(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) { ROOTS.clear(); }

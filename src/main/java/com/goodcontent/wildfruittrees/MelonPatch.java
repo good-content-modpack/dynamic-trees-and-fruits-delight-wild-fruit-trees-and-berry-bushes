@@ -47,8 +47,19 @@ public final class MelonPatch {
                     || below.canSustainPlant(level, target.below(), Direction.UP, fruit)))) continue;
             var attached = fruit.getAttachedStem().defaultBlockState().setValue(AttachedStemBlock.FACING, direction);
             if (!level.setBlock(target, fruit.defaultBlockState(), Block.UPDATE_CLIENTS)) return false;
-            if (level.getBlockState(pos) == state && level.setBlock(pos, attached, Block.UPDATE_CLIENTS)) return true;
-            if (level.getBlockState(target).is(fruit)) level.setBlock(target, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            if (level.getBlockState(pos) == state && level.setBlock(pos, attached, Block.UPDATE_CLIENTS)) {
+                // Publish native neighbor changes only after the fruit/stem pair exists.
+                if (!wildOnly && level instanceof net.minecraft.server.level.ServerLevel server) {
+                    server.blockUpdated(target, Blocks.AIR);
+                    server.blockUpdated(pos, state.getBlock());
+                }
+                return true;
+            }
+            if (level.getBlockState(target).is(fruit)) {
+                boolean restored = level.setBlock(target, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+                if (!restored && !wildOnly && level instanceof net.minecraft.server.level.ServerLevel server)
+                    server.blockUpdated(target, Blocks.AIR);
+            }
             return false;
         }
         return false;

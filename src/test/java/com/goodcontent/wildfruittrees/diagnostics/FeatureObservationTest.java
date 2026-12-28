@@ -5,6 +5,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class FeatureObservationTest {
     public static void main(String[] args) { new FeatureObservationTest().outerBatchConservesReservationsAndPreservesAbortAndPrivacy(); }
+    @Test void registryObservationIsCommonAndExhaustedDetailDoesNotDropWindowTotals() {
+        var records = new ArrayList<String>();
+        var log = new PlaytestLog("wild_fruit_trees", new PlaytestLog.Sink() {
+            public boolean enabled(String category, String level) { return true; }
+            public void write(String category, String level, String text) { records.add(text); }
+        }, () -> 0L, new Properties());
+        FeatureObservation.decision(log, "registry", "growth_kit.restore", "registered", "known");
+        assertTrue(records.get(0).contains("side=common"));
+        for (int i = 0; i < 40; i++) log.event("production", "busy", "server", "observed", "sample", () -> "");
+        assertEquals(20, records.size());
+        var deferred = new FeatureObservation.Deferrals();
+        deferred.record("unloaded_root"); deferred.record("unloaded_root"); deferred.record("insufficient_credit");
+        deferred.flush(log);
+        assertEquals(21, records.size());
+        assertTrue(records.get(20).contains("unloaded_roots=2 insufficient_credit=1"));
+        deferred.flush(log);
+        assertEquals(21, records.size());
+    }
     @Test void outerBatchConservesReservationsAndPreservesAbortAndPrivacy() {
         var records = new ArrayList<String>(); boolean[] enabled = {false};
         var log = new PlaytestLog("wild_fruit_trees", new PlaytestLog.Sink() {

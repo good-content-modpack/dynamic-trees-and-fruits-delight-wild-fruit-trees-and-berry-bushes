@@ -37,6 +37,27 @@ final class RootLedgerChunkTest {
         assertEquals(List.of(), rebuilt.inheritedInChunk(0, -1).orElseThrow());
     }
 
+    @Test void onlyPersistentCreditChangesDirtyASaturatedLedger() {
+        var ledger = new RootLedger();
+        long cap = com.goodcontent.wildfruittrees.ProductionRates.MAX_CREDIT;
+        var root = new RootLedger.Record(WildFruitPolicy.SAGUARO, WildFruitPolicy.SAGUARO, cap);
+        assertTrue(ledger.reserve(root, 100));
+        assertTrue(ledger.reserve(root, 120));
+        assertEquals(120, root.lastTick);
+        assertFalse(ledger.isDirty());
+        assertEquals(cap, root.credit);
+        ledger.debit(root);
+        assertTrue(ledger.isDirty());
+        ledger.setDirty(false);
+        assertTrue(ledger.reserve(root, 121));
+        assertTrue(ledger.isDirty());
+        assertTrue(root.credit < cap);
+        ledger.setDirty(false);
+        ledger.refund(root);
+        assertEquals(cap, root.credit);
+        assertTrue(ledger.isDirty());
+    }
+
     @Test void unreadableProvenanceIsUnknownRatherThanAnAuthoritativeEmptyChunk() {
         assertEquals(List.of(), new RootLedger().inheritedInChunk(3, 7).orElseThrow());
         var future = new CompoundTag(); future.putInt("schema", RootLedger.SCHEMA + 1);

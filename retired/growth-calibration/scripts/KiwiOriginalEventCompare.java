@@ -8,17 +8,9 @@ import java.util.*;
 public final class KiwiOriginalEventCompare {
     static void scope(OrderedEvents.Capture capture, Path trace) throws Exception {
         Properties p = capture.metadata();
-        if (!"original-state-v1".equals(p.getProperty("dictSchema"))
-            || !"true".equals(p.getProperty("dictComplete"))
-            || !p.getProperty("dictDigest", "").matches("[a-f0-9]{64}")
-            || !"original-kiwi-blocks-v1".equals(p.getProperty("dictScope"))
-            || !"kiwi".equals(p.getProperty("observedSpecies"))
-            || !"kiwi-v1".equals(p.getProperty("traceScope"))
-            || !p.getProperty("profile", "").endsWith(":traceScope=kiwi-v1"))
-            throw new IOException("not the explicit kiwi-v1 observation scope");
-        Properties binding = new Properties();
+        OriginalEventCompare.requireScope(p,"kiwi");
         Path attempt = trace.toAbsolutePath().normalize().getParent().getParent();
-        try (var input = Files.newInputStream(attempt.resolve("original-events-bindings.properties"))) { binding.load(input); }
+        Properties binding = OriginalEventCompare.readBindings(attempt);
         for (String key : List.of("traceScope", "observedSpecies"))
             if (!Objects.equals(p.getProperty(key), binding.getProperty(key)))
                 throw new IOException("kiwi scope binding mismatch: " + key);

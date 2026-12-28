@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 import re
 
+if not __debug__:
+    raise RuntimeError('Retired archive validator requires Python without optimization (-O)')
+
 LEGACY = ('apple', 'bayberry', 'durian', 'fig', 'hawberry', 'kiwi', 'lychee', 'mango', 'mangosteen', 'orange', 'peach', 'pear', 'persimmon')
 REFERENCES = dict(zip(LEGACY, (204.375,273.625,241.5,209.75,303.625,396.375,428.375,420.75,287.75,395.5,326.5,219.25,282.125)))
 HEX = re.compile(r'[a-f0-9]{64}')
@@ -57,6 +60,10 @@ def validate_rows(rows, scope, profile, control='none', require_success=True):
         assert HEX.fullmatch(binding[key]), 'Missing/malformed input binding'
     assert HEX.fullmatch(header['bindingSha256'])
     expected=[(s,i) for s in species for i in range(8)]
+    terminal=rows[-1]['data']
+    assert type(terminal['complete']) is bool and type(terminal['pass']) is bool, 'Terminal flags require JSON booleans'
+    means=[x['data'] for x in rows if x['type']=='MEAN']
+    assert all(type(x['pass']) is bool for x in means), 'Mean pass requires a JSON boolean'
     samples=[x['data'] for x in rows if x['type']=='SAMPLE']
     assert [(x['result']['sample']['species'],x['result']['sample']['seed']) for x in samples]==expected, 'Missing/duplicate sample coverage'
     prepared={};constructed={};admitted={};checks=[];current=None;finished=set();mean_order=[];isolation_rows=[];cleaned={}
@@ -72,14 +79,18 @@ def validate_rows(rows, scope, profile, control='none', require_success=True):
             else:
                 assert current==key and key in prepared
                 if kind=='CONSTRUCT':
-                    assert d['reference']==REFERENCES[key[0]] and d['endpoint']>1
+                    assert d['reference']==REFERENCES[key[0]] and d['endpoint']>1 and d['tick']>=prepared[key]['tick']
                 else:
-                    assert key in constructed and checks and all(checks[-1][x] is True for x in ('sunlight','nativeAdequateLight','tickingReady'))
+                    assert key in constructed and key not in cleaned and checks, 'Admission lacks active constructed sample'
+                    assert all(checks[-1][x] is True for x in ('sunlight','nativeAdequateLight','tickingReady'))
+                    assert checks[-1]['tick']==d['tick'] and checks[-1]['day']==d['day'], 'Admission must use its own setup witness'
                     assert d['growthSeed']==12345+104729*key[1] and d['worldSeed']==54321+104729*key[1] and d['fertility']==15
                     assert 0<d['tick']-prepared[key]['tick']<=200 and d['day']==6000 and d['setupDurationNs']>=0
             table[key]=d
         elif kind=='SETUP_CHECK':
-            assert current in constructed; checks.append(d)
+            assert current in constructed and current not in admitted and current not in cleaned, 'Setup check outside setup phase'
+            assert d['tick']>=constructed[current]['tick'] and (not checks or d['tick']>checks[-1]['tick']), 'Setup time reordered'
+            checks.append(d)
         elif kind=='SAMPLE':
             r=d['result'];key=(r['sample']['species'],r['sample']['seed']);assert key not in finished;finished.add(key)
             assert r['status'] in ('PASS','ASSERTION_FAILURE','INVALID_SETUP','INCOMPLETE')
@@ -110,7 +121,6 @@ def validate_rows(rows, scope, profile, control='none', require_success=True):
         elif kind=='ISOLATION_CONTROL':
             assert current==expected[0] and current in admitted and not isolation_rows
             isolation_rows.append(d)
-    means=[x['data'] for x in rows if x['type']=='MEAN'];terminal=rows[-1]['data']
     if terminal['complete']:
         isolation=[x['data'] for x in rows if x['type']=='ISOLATION_CONTROL']
         assert len(isolation)==1 and isolation[0]['ownedCancelled']==1 and isolation[0]['unrelatedOriginalReturned']==1

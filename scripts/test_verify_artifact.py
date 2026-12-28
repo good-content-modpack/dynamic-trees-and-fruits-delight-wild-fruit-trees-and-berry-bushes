@@ -147,7 +147,7 @@ class OptionalArchiveContractTest(unittest.TestCase):
         mixins = mapped | {'MegaSubstanceMixin', 'StaticSpeciesSelectorMixin', 'CactusFruitGenFeatureMixin',
                            'PalmFruitGenFeatureMixin', 'CactusHardnessMixin', 'CoconutReplacementMixin', 'PodBlockMixin'}
         config = {'required': True, 'injectors': {'defaultRequire': 1}, 'package': package + '.mixin',
-                  'plugin': package + '.compat.AddonMixins', 'mixins': sorted(mixins)}
+                  'plugin': package + '.compat.AddonMixins', 'refmap': n.REFMAP, 'mixins': sorted(mixins)}
         entries = {'META-INF/MANIFEST.MF': 'MixinConfigs: wild_fruit_trees.mixins.json\n',
                    'wild_fruit_trees.mixins.json': json.dumps(config),
                    n.REFMAP: json.dumps({'mappings': {package.replace('.', '/') + '/mixin/' + name: {'method': 'mapped'} for name in mapped}})}
@@ -215,11 +215,33 @@ class OptionalArchiveContractTest(unittest.TestCase):
         with self.assertRaises(AssertionError): self.check(entries)
 
     def test_optional_native_path_cannot_be_omitted_from_registration(self):
-        entries = self.entries()
-        config = json.loads(entries['wild_fruit_trees.mixins.json'])
-        config['mixins'].remove('PodBlockMixin')
-        entries['wild_fruit_trees.mixins.json'] = json.dumps(config)
-        with self.assertRaises(AssertionError): self.check(entries)
+        for name in ('PodBlockMixin', 'FruitBlockMixin', 'StaffMixin', 'RecipeManagerMixin'):
+            with self.subTest(name=name):
+                entries = self.entries()
+                config = json.loads(entries['wild_fruit_trees.mixins.json'])
+                config['mixins'].remove(name)
+                entries['wild_fruit_trees.mixins.json'] = json.dumps(config)
+                with self.assertRaisesRegex(AssertionError,'registration'): self.check(entries)
+
+    def test_correct_refmap_must_be_selected_by_the_config(self):
+        for wrong in (None, 'other.refmap.json'):
+            with self.subTest(wrong=wrong):
+                entries = self.entries()
+                config = json.loads(entries['wild_fruit_trees.mixins.json'])
+                config['refmap'] = wrong
+                entries['wild_fruit_trees.mixins.json'] = json.dumps(config)
+                with self.assertRaisesRegex(AssertionError, 'select the verified refmap'): self.check(entries)
+
+    def test_optimized_cli_refuses_before_attempting_to_read_a_bad_archive(self):
+        from pathlib import Path
+        import subprocess
+        import sys
+        path = Path(n.__file__).resolve()
+        result = subprocess.run([sys.executable,'-O',str(path),'jar','absent-invalid-archive.jar'],
+                                capture_output=True,text=True,timeout=10)
+        self.assertNotEqual(0,result.returncode)
+        self.assertIn('require Python assertions',result.stderr)
+        self.assertNotIn('FileNotFoundError',result.stderr)
 
     def test_fixture_or_optional_upstream_implementation_must_not_ship(self):
         for path in ['light-queue-proof-bindings.properties', 'light-queue-proof-classes.sha256',

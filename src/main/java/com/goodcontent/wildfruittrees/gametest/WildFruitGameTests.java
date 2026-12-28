@@ -99,6 +99,21 @@ public final class WildFruitGameTests {
             h.assertTrue(((BasicBranchBlock)branch).getHardness(level.getBlockState(trunk), level, trunk) < 80F, "Ordinary tree hardness changed " + name);
             level.setBlock(trunk, Blocks.AIR.defaultBlockState(), 2);
         }
+        Species apple = species("apple");
+        Species oak = Species.REGISTRY.get(new ResourceLocation("dynamictrees:oak"));
+        var common = oak.getFamily().getBranch().orElseThrow();
+        h.assertTrue(apple.getFamily() == oak.getFamily(), "Shared oak-family control lost its provider identity");
+        BlockPos ordinary = root.east(3);
+        level.setBlock(root,Blocks.DIRT.defaultBlockState(),2);
+        level.setBlock(ordinary,Blocks.DIRT.defaultBlockState(),2);
+        apple.placeRootyDirtBlock(level,root,15);
+        oak.placeRootyDirtBlock(level,ordinary,15);
+        for (int i=0;i<4;i++) common.setRadius(level,trunk.east(i),2,Direction.DOWN,2);
+        h.assertTrue(LoadedTreeLookup.isProtected(level,trunk) && LoadedTreeLookup.isProtected(level,trunk.east(3)),
+                "A genuinely connected mixed oak network must not be misidentified from either end");
+        level.setBlock(trunk.east(),Blocks.AIR.defaultBlockState(),2);
+        h.assertTrue(LoadedTreeLookup.isProtected(level,trunk) && !LoadedTreeLookup.isProtected(level,trunk.east(3)),
+                "An isolated ordinary root must not inherit protection or a stale cached owner");
         h.succeed();
     }
 

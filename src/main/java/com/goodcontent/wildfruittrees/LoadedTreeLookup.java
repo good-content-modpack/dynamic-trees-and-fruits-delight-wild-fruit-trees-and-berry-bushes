@@ -11,16 +11,11 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import java.util.ArrayDeque;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 /** Bounded, loaded-only root lookup. Never substitutes the family's common species. */
 public final class LoadedTreeLookup {
     private static final int MAX_VISITED = 4096;
     private static final int MAX_DISTANCE = 128;
-    private static final Map<Level, Map<BlockPos, CachedRoot>> CACHE = new WeakHashMap<>();
-    private record CachedRoot(BlockPos root, long expires) {}
     private LoadedTreeLookup() {}
 
     public static boolean isProtected(BlockGetter getter, BlockPos start) {
@@ -39,39 +34,33 @@ public final class LoadedTreeLookup {
             return protectedRoot(level, start, rooty, state);
         if (!(state.getBlock() instanceof BranchBlock branch)) return false;
         Family family = branch.getFamily();
-        synchronized (CACHE) {
-            Map<BlockPos, CachedRoot> cache = CACHE.computeIfAbsent(level, key -> new LinkedHashMap<>());
-            CachedRoot cached = cache.get(start);
-            if (cached != null && cached.expires >= level.getGameTime() && level.hasChunkAt(cached.root)) {
-                BlockState rootState = level.getBlockState(cached.root);
-                if (rootState.getBlock() instanceof RootyBlock rooty) {
-                    Species species = rooty.getSpecies(rootState, level, cached.root);
-                    if (species.getFamily() == family)
-                        return protectedIdentity(level, cached.root, species);
-                }
-            }
-            ArrayDeque<BlockPos> pending = new ArrayDeque<>();
-            HashSet<BlockPos> seen = new HashSet<>();
-            pending.add(start.immutable());
-            while (!pending.isEmpty() && seen.size() < MAX_VISITED) {
-                BlockPos pos = pending.removeFirst();
-                if (!seen.add(pos) || start.distManhattan(pos) > MAX_DISTANCE || !level.hasChunkAt(pos)) continue;
-                BlockState current = level.getBlockState(pos);
-                if (!(current.getBlock() instanceof BranchBlock currentBranch) || currentBranch.getFamily() != family) continue;
-                for (Direction direction : Direction.values()) {
-                    BlockPos next = pos.relative(direction);
-                    if (!level.hasChunkAt(next)) continue;
-                    BlockState neighbor = level.getBlockState(next);
-                    if (neighbor.getBlock() instanceof RootyBlock rooty
+        ArrayDeque<BlockPos> pending = new ArrayDeque<>();
+        HashSet<BlockPos> seen = new HashSet<>();
+        pending.add(start.immutable());
+        seen.add(start);
+        while (!pending.isEmpty()) {
+            BlockPos pos = pending.removeFirst();
+            BlockState current = level.getBlockState(pos);
+            if (!(current.getBlock() instanceof BranchBlock currentBranch) || currentBranch.getFamily() != family) continue;
+            int radius = currentBranch.getRadius(current);
+            for (Direction direction : Direction.values()) {
+                BlockPos next = pos.relative(direction);
+                if (!level.hasChunkAt(next)) continue;
+                BlockState neighbor = level.getBlockState(next);
+                if (neighbor.getBlock() instanceof RootyBlock rooty
                         && next.relative(rooty.getTrunkDirection(level, next)).equals(pos)) {
-                        Species species = rooty.getSpecies(neighbor, level, next);
-                        if (species.getFamily() != family) continue;
-                        if (cache.size() >= 256) cache.clear();
-                        cache.put(start.immutable(), new CachedRoot(next.immutable(), level.getGameTime() + 5));
-                        return protectedIdentity(level, next, species);
-                    }
-                    if (!seen.contains(next) && neighbor.getBlock() instanceof BranchBlock adjacent && adjacent.getFamily() == family)
-                        pending.addLast(next);
+                    Species species = rooty.getSpecies(neighbor, level, next);
+                    // DT does not assign an owner to an individual segment where two same-family
+                    // networks genuinely connect. Protect that shared network if either root needs
+                    // protection; an ordinary root is not evidence that the other root is absent.
+                    if (species.getFamily() == family && protectedIdentity(level, next, species)) return true;
+                }
+                if (seen.size() < MAX_VISITED && start.distManhattan(next) <= MAX_DISTANCE && !seen.contains(next)
+                        && neighbor.getBlock() instanceof BranchBlock adjacent && adjacent.getFamily() == family
+                        && adjacent.getRadiusForConnection(neighbor,level,next,currentBranch,direction,radius) > 0
+                        && currentBranch.getRadiusForConnection(current,level,pos,adjacent,direction.getOpposite(),adjacent.getRadius(neighbor)) > 0) {
+                    seen.add(next);
+                    pending.addLast(next);
                 }
             }
         }

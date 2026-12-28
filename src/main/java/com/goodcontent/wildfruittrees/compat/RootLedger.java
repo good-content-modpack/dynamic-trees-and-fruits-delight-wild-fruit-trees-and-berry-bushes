@@ -149,10 +149,14 @@ public final class RootLedger extends SavedData {
     /** Credit is earned only while this chunk remains attached, and only native successful placement spends it. */
     public boolean reserve(ServerLevel level, BlockPos root) {
         var record = record(level, root);
+        return reserve(record(level, root), level.getGameTime());
+    }
+    boolean reserve(Record record, long now) {
         if (record == null || record.species.equals(WildFruitPolicy.MEGA_CACTUS)) return false;
-        long now = level.getGameTime();
-        if (record.lastTick != Long.MIN_VALUE) record.credit = ProductionRates.accrue(record.credit, record.lastTick, now);
-        record.lastTick = now; setDirty();
+        long previous = record.credit;
+        if (record.lastTick != Long.MIN_VALUE) record.credit = ProductionRates.accrue(previous, record.lastTick, now);
+        record.lastTick = now;
+        if (record.credit != previous) setDirty();
         return record.credit >= ProductionRates.FRUIT_INTERVAL;
     }
     public void debit(Record record) {

@@ -24,7 +24,16 @@ public final class NativeObserverRealmSelfTest {
   TicketAccess badTicket=new TicketAccess(){public net.minecraft.server.level.TicketType<?> proof$type(){throw new AssertionError("diagnostic accessor");}};NativeObserver.ticket(badTicket,0,true);NativeObserver.ticket(null,0,false);NativeObserver.ticket(new Object(),0,true);
   NativeObserver.ticketSent(null,null);NativeObserver.notificationSent(null,null);NativeObserver.thrown(0,null);
   IntSupplier success=()->{calls.incrementAndGet();return 73;};Object result=call(SorterAdmissionMixin.class,sorter,"proof$priority",success,null,null,0L,null,false);if(!result.equals(73)||calls.get()!=1)throw new AssertionError("supplier result/count");
+  Function<Object,Object> admittedTask=x->x;
+  session.register(2,System.identityHashCode(admittedTask),41);
+  call(SorterAdmissionMixin.class,sorter,"proof$begin",null,null,0L,admittedTask,false,ci);
+  int thread=session.thread();if(session.admitStack.depth[thread]!=1)throw new AssertionError("admission frame absent");
   IntSupplier failure=()->{calls.incrementAndGet();throw original;};try{call(SorterAdmissionMixin.class,sorter,"proof$priority",failure,null,null,0L,null,false);throw new AssertionError();}catch(Throwable caught){if(caught!=original||calls.get()!=2)throw new AssertionError("supplier throwable/count",caught);}
+  if(session.admitStack.depth[thread]!=0)throw new AssertionError("exception leaked native sorter frame");
+  call(SorterAdmissionMixin.class,sorter,"proof$begin",null,null,0L,admittedTask,false,ci);
+  if(session.admitStack.depth[thread]!=1||session.admitStack.top(thread)!=41)throw new AssertionError("next admission inherited stale state");
+  call(SorterAdmissionMixin.class,sorter,"proof$end",null,null,0L,admittedTask,false,ci);
+  if(session.admitStack.depth[thread]!=0)throw new AssertionError("normal RETURN leaked frame");
   Runnable task=()->{calls.incrementAndGet();throw original;};try{call(ThreadedPipelineMixin.class,pipeline,"proof$task",task);throw new AssertionError();}catch(Throwable caught){if(caught!=original||calls.get()!=3)throw new AssertionError("task throwable/count",caught);}
   Runnable successTask=()->calls.incrementAndGet();call(ThreadedPipelineMixin.class,pipeline,"proof$task",successTask);if(calls.get()!=4)throw new AssertionError("task count");
   if(session.observerFaults.get()<10||!session.bad.get())throw new AssertionError("diagnostic faults not explicit");

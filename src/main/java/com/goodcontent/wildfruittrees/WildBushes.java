@@ -36,7 +36,11 @@ public final class WildBushes {
         // Hanging fruit stays non-plantable, but clearing a vine uses native mining rules.
         var plant = ForagePlant.of(state);
         if (plant != null) return plant != ForagePlant.GLOW && plant != ForagePlant.MULBERRY && plant != ForagePlant.TORCH;
-        return isBush(state) || LoadedTreeLookup.isProtected(level, pos);
+        var block = state.getBlock();
+        return isBush(state) || (block instanceof com.ferreusveritas.dynamictrees.block.branch.BranchBlock
+                || block instanceof com.ferreusveritas.dynamictrees.block.rooty.RootyBlock
+                || block instanceof com.ferreusveritas.dynamictrees.block.branch.TrunkShellBlock)
+                && LoadedTreeLookup.isProtected(level, pos);
     }
     public static boolean restrictPlayer(net.minecraft.world.entity.player.Player player) {
         return !(player instanceof net.minecraftforge.common.util.FakePlayer);

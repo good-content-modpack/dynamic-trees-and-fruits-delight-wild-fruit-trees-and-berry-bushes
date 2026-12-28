@@ -31,6 +31,14 @@ public final class QueuePreparationSelfTest {
   RuntimeException original=new RuntimeException("original");try{try(var info=PreparationScope.info("neighborpropagation","wild_fruit_trees:growth");var spawn=PreparationScope.spawn()){throw original;}}catch(RuntimeException caught){check(caught==original);}check(!PreparationScope.active());
   try(var info=PreparationScope.info("crosschunkmixedpriority","wild_fruit_trees:growth")){try{try(var spawn=PreparationScope.spawn()){throw original;}}catch(RuntimeException caught){check(caught==original);}try(var unrelated=PreparationScope.spawn()){check(!PreparationScope.takeSpawnClear());}}
   check(!PreparationScope.active());
+  try(var outer=PreparationScope.info("neighborpropagation","wild_fruit_trees:growth")){
+   int outerId=PreparationScope.scopeId();
+   try(var inner=PreparationScope.spawn()){
+    int innerId=PreparationScope.scopeId();reject(outer::close);check(PreparationScope.scopeId()==innerId);
+   }
+   check(PreparationScope.scopeId()==outerId);
+  }
+  check(!PreparationScope.active());
  }
  static void footprint(){
   for(int x=-16;x<16;x++)for(int z=-16;z<16;z++){

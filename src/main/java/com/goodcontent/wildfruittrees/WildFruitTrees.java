@@ -39,8 +39,9 @@ public final class WildFruitTrees {
         boolean lichen = event.getFace() == net.minecraft.core.Direction.UP
             && "the_deep_void:desolate_soil".equals(ForgeRegistries.BLOCKS.getKey(target.getBlock()).toString())
             && event.getEntity().isHolding(stack -> "the_deep_void:grimberry".equals(ForgeRegistries.ITEMS.getKey(stack.getItem()).toString()));
-        boolean pot = target.getBlock() instanceof net.minecraft.world.level.block.FlowerPotBlock;
-        if (lichen || WildFruitPolicy.blockedPlantItem(held) || pot && (WildFruitPolicy.ediblePropagule(held)
+        boolean emptyPot = target.getBlock() instanceof net.minecraft.world.level.block.FlowerPotBlock pot
+                && pot.getContent() == net.minecraft.world.level.block.Blocks.AIR;
+        if (lichen || WildFruitPolicy.blockedPlantItem(held) || emptyPot && (WildFruitPolicy.ediblePropagule(held)
                 || event.getItemStack().getItem() instanceof net.minecraft.world.item.BlockItem plant && WildBushes.fixedPlant(plant.getBlock().defaultBlockState())
                 || java.util.Set.of("fruitsdelight:blueberry", "fruitsdelight:cranberry", "ars_nouveau:sourceberry",
                     "the_deep_void:grimberry", "aether:blue_berry", "farmersrespite:coffee_beans").contains(held))) {

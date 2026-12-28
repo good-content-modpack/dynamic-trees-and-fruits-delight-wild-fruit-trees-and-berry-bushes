@@ -7,11 +7,11 @@ public final class GrowthCleanupSelfTest {
     static void check(boolean x) { if (!x) throw new AssertionError(); }
     static void raise(Throwable x) { if (x instanceof RuntimeException r) throw r; if (x != null) throw new AssertionError(x); }
     static final class Fake implements GrowthPlotCleanup.Port {
-        boolean plot=true, blocks=true, ticks=true, foreign, failBlocks, failTicks, failEntity, failTicket, failProbe, reentrantDiscard;
+        boolean plot=true, blocks=true, ticks=true, foreign, retainContaminatedPlot, failBlocks, failTicks, failEntity, failTicket, failProbe, reentrantDiscard;
         final Set<String> entities=new LinkedHashSet<>(List.of("old"));
         final List<String> tickets=new ArrayList<>(List.of("first","last")), calls=new ArrayList<>();
         final RuntimeException entityFailure=new IllegalStateException("entity"), ticketFailure=new IllegalStateException("ticket");
-        public boolean plotOwned(){return plot;}
+        public boolean plotOwned(){return plot && !(retainContaminatedPlot && foreign);}
         public void checkForeignEntities(){if(foreign)throw new IllegalStateException("foreign preserved");}
         public void beforeClear(){calls.add("probe");if(failProbe)throw new IllegalStateException("probe");}
         public void clearBlocks(){calls.add("blocks");entities.add("during-clear");if(failBlocks)throw new IllegalStateException("block");blocks=false;}
@@ -30,6 +30,9 @@ public final class GrowthCleanupSelfTest {
         var reentrant=new Fake();reentrant.reentrantDiscard=true;check(GrowthPlotCleanup.run(reentrant,null)==null);check(reentrant.calls.contains("entity:during-discard"));
         var orphan=new Fake();orphan.plot=false;check(GrowthPlotCleanup.run(orphan,null)==null);check(orphan.entities.isEmpty()&&!orphan.calls.contains("blocks"));
         var foreign=new Fake();foreign.foreign=true;check(GrowthPlotCleanup.run(foreign,null)!=null);check(foreign.foreign&&foreign.entities.isEmpty()&&foreign.tickets.isEmpty()&&foreign.plot);
+        var retained=new Fake();retained.retainContaminatedPlot=retained.foreign=true;retained.entities.clear();
+        check(GrowthPlotCleanup.run(retained,null)!=null);check(retained.foreign&&retained.plot&&retained.blocks&&retained.ticks&&retained.tickets.isEmpty());
+        check(retained.calls.stream().allMatch(call->call.startsWith("ticket:")));
         var multi=new Fake();multi.failEntity=multi.failTicket=true;Throwable failure=GrowthPlotCleanup.run(multi,null);
         check(failure==multi.entityFailure&&Arrays.asList(failure.getSuppressed()).contains(multi.ticketFailure));
         check(multi.entities.equals(Set.of("old"))&&multi.tickets.equals(List.of("first")));check(multi.calls.contains("ticket:last")&&multi.calls.contains("entity:during-clear"));
