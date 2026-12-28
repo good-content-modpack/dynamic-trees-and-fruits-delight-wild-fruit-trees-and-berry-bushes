@@ -12,6 +12,8 @@ final class LoggingBoundaryTest {
         assertTrue(source.contains("FruitBatchObservation"), "FruitBatchObservation");
         assertTrue(source.contains("fruit.batch"), "fruit.batch");
         assertTrue(source.contains("native_callback_threw"), "native_callback_threw");
+        assertTrue(source.contains("log.deferredFruitSummary(unloaded, credit, ledger, other)"));
+        source += Files.readString(Path.of("src/main/java/com/goodcontent/wildfruittrees/diagnostics/PlaytestLog.java"));
         assertTrue(source.contains("fruit.deferred_batch"), "fruit.deferred_batch");
         assertTrue(source.contains("insufficient_credit"), "insufficient_credit");
         assertFalse(source.contains("fields(\"nbt\""));

@@ -149,7 +149,7 @@ public final class RootLedger extends SavedData {
     /** Credit is earned only while this chunk remains attached, and only native successful placement spends it. */
     public boolean reserve(ServerLevel level, BlockPos root) {
         var record = record(level, root);
-        return reserve(record(level, root), level.getGameTime());
+        return record != null && reserve(record, level.getGameTime());
     }
     boolean reserve(Record record, long now) {
         if (record == null || record.species.equals(WildFruitPolicy.MEGA_CACTUS)) return false;
