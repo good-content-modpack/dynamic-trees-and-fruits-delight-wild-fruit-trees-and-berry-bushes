@@ -27,6 +27,7 @@ public final class RootLedger extends SavedData {
         public final String species;
         public long credit;
         long lastTick = Long.MIN_VALUE;
+        long earnedThrough = -1;
         Record(String source, String species, long credit) {
             this.source = source; this.species = species;
             this.credit = Math.max(0, Math.min(ProductionRates.MAX_CREDIT, credit));
@@ -50,7 +51,9 @@ public final class RootLedger extends SavedData {
             return unreadable(tag);
         var result = new RootLedger();
         for (Tag entry : rows) {
-            if (!(entry instanceof CompoundTag row) || !row.getAllKeys().equals(Set.of("pos", "source", "species", "credit"))
+            if (!(entry instanceof CompoundTag row) || !row.getAllKeys().equals(row.contains("earnedThrough")
+                    ? Set.of("pos", "source", "species", "credit", "earnedThrough") : Set.of("pos", "source", "species", "credit"))
+                    || (row.contains("earnedThrough") && (!row.contains("earnedThrough", Tag.TAG_LONG) || row.getLong("earnedThrough") < 0))
                     || !row.contains("pos", Tag.TAG_LONG) || !row.contains("source", Tag.TAG_STRING)
                     || !row.contains("species", Tag.TAG_STRING) || !row.contains("credit", Tag.TAG_LONG)) return unreadable(tag);
             String source = row.getString("source"), species = row.getString("species");
@@ -60,7 +63,9 @@ public final class RootLedger extends SavedData {
                     || credit < 0 || credit > ProductionRates.MAX_CREDIT) return unreadable(tag);
             var root = BlockPos.of(pos);
             if (result.recordAt(root) != null) return unreadable(tag);
-            result.putRecord(root, new Record(source, species, credit));
+            var record = new Record(source, species, credit);
+            if (row.contains("earnedThrough")) record.earnedThrough = row.getLong("earnedThrough");
+            result.putRecord(root, record);
         }
         return result;
     }
@@ -76,7 +81,9 @@ public final class RootLedger extends SavedData {
         for (var records : chunks.values()) records.forEach((pos, record) -> {
             var row = new CompoundTag();
             row.putLong("pos", pos); row.putString("source", record.source); row.putString("species", record.species);
-            row.putLong("credit", record.credit); list.add(row);
+            row.putLong("credit", record.credit);
+            if (record.earnedThrough >= 0) row.putLong("earnedThrough", record.earnedThrough);
+            list.add(row);
         });
         tag.put("roots", list);
         return tag;
@@ -146,7 +153,7 @@ public final class RootLedger extends SavedData {
             .filter(e -> e.getValue().source.equals(WildFruitPolicy.SAGUARO) && e.getValue().species.equals(WildFruitPolicy.MEGA_CACTUS))
             .map(e -> BlockPos.of(e.getKey())).toList());
     }
-    /** Credit is earned only while this chunk remains attached, and only native successful placement spends it. */
+    /** Game time accrues up to two replacements. Only successful native placement spends credit. */
     public boolean reserve(ServerLevel level, BlockPos root) {
         var record = record(level, root);
         return record != null && reserve(record, level.getGameTime());
@@ -154,13 +161,22 @@ public final class RootLedger extends SavedData {
     boolean reserve(Record record, long now) {
         if (record == null || record.species.equals(WildFruitPolicy.MEGA_CACTUS)) return false;
         long previous = record.credit;
-        if (record.lastTick != Long.MIN_VALUE) record.credit = ProductionRates.accrue(previous, record.lastTick, now);
+        long start = record.lastTick == Long.MIN_VALUE ? record.earnedThrough : record.lastTick;
+        if (start >= 0) record.credit = ProductionRates.accrue(previous, start, now);
         record.lastTick = now;
-        if (record.credit != previous) setDirty();
+        // At cap no interval can add credit. A successful debit will persist its own clock.
+        if (record.credit != previous || (record.credit < ProductionRates.MAX_CREDIT && record.earnedThrough != now)) {
+            record.earnedThrough = now;
+            setDirty();
+        }
         return record.credit >= ProductionRates.FRUIT_INTERVAL;
     }
     public void debit(Record record) {
-        if (supported()) { record.credit -= ProductionRates.FRUIT_INTERVAL; setDirty(); }
+        if (supported()) {
+            record.credit -= ProductionRates.FRUIT_INTERVAL;
+            if (record.lastTick >= 0) record.earnedThrough = record.lastTick;
+            setDirty();
+        }
     }
     public void refund(Record record) {
         if (supported()) { record.credit = Math.min(ProductionRates.MAX_CREDIT, record.credit + ProductionRates.FRUIT_INTERVAL); setDirty(); }

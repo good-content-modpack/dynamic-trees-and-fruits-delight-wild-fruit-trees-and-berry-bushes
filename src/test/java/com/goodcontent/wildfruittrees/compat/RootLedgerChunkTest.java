@@ -37,6 +37,25 @@ final class RootLedgerChunkTest {
         assertEquals(List.of(), rebuilt.inheritedInChunk(0, -1).orElseThrow());
     }
 
+    @Test void persistedClockSurvivesDetachmentRestartAndDebitWithoutDuplicateProduction() {
+        var ledger = new RootLedger();
+        var pos = new BlockPos(7, 80, 9);
+        var record = new RootLedger.Record(WildFruitPolicy.SAGUARO, WildFruitPolicy.SAGUARO, 0);
+        ledger.putRecord(pos, record);
+        assertFalse(ledger.reserve(record, 100));
+        ledger.suspendChunk(0, 0);
+        ledger = RootLedger.load(ledger.save(new CompoundTag()));
+        record = ledger.recordAt(pos);
+        assertTrue(ledger.reserve(record, 2600));
+        ledger.debit(record);
+        ledger = RootLedger.load(ledger.save(new CompoundTag()));
+        record = ledger.recordAt(pos);
+        assertFalse(ledger.reserve(record, 2600));
+        assertEquals(0, record.credit);
+        assertTrue(ledger.reserve(record, 500000));
+        assertEquals(com.goodcontent.wildfruittrees.ProductionRates.MAX_CREDIT, record.credit);
+    }
+
     @Test void onlyPersistentCreditChangesDirtyASaturatedLedger() {
         var ledger = new RootLedger();
         long cap = com.goodcontent.wildfruittrees.ProductionRates.MAX_CREDIT;

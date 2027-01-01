@@ -23,6 +23,8 @@ public final class WildFruitTrees {
         DeferredRegister.create(ForgeRegistries.Keys.GLOBAL_LOOT_MODIFIER_SERIALIZERS, MOD_ID);
     static { MODIFIERS.register("no_propagules", () -> PropagationLootModifier.CODEC); }
     public WildFruitTrees() {
+        FruitWood.register(FMLJavaModLoadingContext.get().getModEventBus());
+        com.ferreusveritas.dynamictrees.api.registry.RegistryHandler.setup(MOD_ID);
         com.goodcontent.wildfruittrees.diagnostics.RuntimeDiagnostics.initialize();
         com.goodcontent.wildfruittrees.compat.LedgerNetwork.initialize();
         MODIFIERS.register(FMLJavaModLoadingContext.get().getModEventBus());

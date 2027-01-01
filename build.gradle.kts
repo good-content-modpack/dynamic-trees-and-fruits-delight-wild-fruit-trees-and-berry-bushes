@@ -112,7 +112,17 @@ val prepareMixinResources by tasks.registering(Copy::class) {
     into(layout.buildDirectory.dir("generated/mixinResources"))
     rename { "wild_fruit_trees.refmap.json" }
 }
-sourceSets.main { resources.srcDir(prepareMixinResources) }
+val fruitTrees by tasks.registering(Exec::class) {
+    val generator = file("src/main/treegen/landmarks.py")
+    val output = layout.buildDirectory.dir("generated/fruitTrees")
+    inputs.file(generator)
+    outputs.dir(output)
+    commandLine("python3", "-B", generator, output.get().asFile)
+}
+sourceSets.main {
+    resources.srcDir(prepareMixinResources)
+    resources.srcDir(fruitTrees)
+}
 tasks.test { useJUnitPlatform() }
 tasks.named<Jar>("jar") {
     destinationDirectory.set(layout.buildDirectory.dir("intermediates/jar"))

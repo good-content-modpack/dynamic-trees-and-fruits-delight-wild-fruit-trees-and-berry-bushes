@@ -98,13 +98,18 @@ public final class TreeFruitBudget {
     }
     static boolean updateAvailableCredit(CompoundTag data, long now) {
         long previous = data.getLong("credit");
-        long credit = data.contains("lastTick")
-                ? ProductionRates.accrue(previous, data.getLong("lastTick"), now)
-                : Math.max(0, Math.min(ProductionRates.MAX_CREDIT, previous));
+        // Reattachment discards the legacy runtime clock. Only a settled, persisted
+        // game-time watermark can carry an interval across a chunk or JVM boundary.
+        long through = data.contains("earnedThrough", net.minecraft.nbt.Tag.TAG_LONG)
+                ? data.getLong("earnedThrough") : -1;
+        long start = data.contains("lastTick", net.minecraft.nbt.Tag.TAG_LONG)
+                ? data.getLong("lastTick") : through >= 0 ? through : now;
+        long credit = ProductionRates.accrue(previous, start, now);
         if (data.contains("lastTick", net.minecraft.nbt.Tag.TAG_LONG) && data.getLong("lastTick") == now
                 && data.contains("credit", net.minecraft.nbt.Tag.TAG_LONG) && credit == previous) return false;
         data.putLong("credit", credit);
         data.putLong("lastTick", now);
+        data.putLong("earnedThrough", now);
         return true;
     }
     static boolean resetTick(CompoundTag data) {

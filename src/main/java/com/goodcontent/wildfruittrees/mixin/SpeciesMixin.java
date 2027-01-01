@@ -23,6 +23,13 @@ public abstract class SpeciesMixin {
     @Unique private String wildFruit$id() { return ((Species)(Object)this).getRegistryName().toString(); }
     @Unique private boolean wildFruit$protected() { return WildFruitPolicy.protectsSpecies(wildFruit$id()); }
 
+    // DT normally omits storage for a family's common species. Keep our existing
+    // SpeciesBlockEntity and its per-root production credit even on dedicated wood.
+    @Inject(method = "doesRequireTileEntity", at = @At("HEAD"), cancellable = true)
+    private void wildFruit$productionRoot(LevelAccessor level, BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
+        if (WildFruitPolicy.landmarkBark(wildFruit$id()) != null) cir.setReturnValue(true);
+    }
+
     // Keep template selection, canopy bounds and generation features on the same radius.
     // Never enlarge the safe write area, move roots, reroll sites or resize existing trees.
     @ModifyVariable(method = "generate", at = @At("HEAD"), argsOnly = true, ordinal = 0)

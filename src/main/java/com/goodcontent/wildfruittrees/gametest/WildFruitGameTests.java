@@ -28,9 +28,20 @@ public final class WildFruitGameTests {
     private static Species species(String name) { return Species.REGISTRY.get(new ResourceLocation(speciesId(name))); }
     private static Fruit fruit(String name) { return Fruit.REGISTRY.get(new ResourceLocation(name.equals("apple") ? "dynamictrees:apple" : "dtfruitsdelight:" + name)); }
 
-    @GameTest(template = "empty", timeoutTicks = 100)
+    @GameTest(template = "orchard", timeoutTicks = 100)
     public static void allSpeciesHaveLargerPotentialAndCannotPropagate(GameTestHelper h) {
         var level = h.getLevel();
+        var biomes = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME);
+        for (var biome : biomes) {
+            for (var step : biome.getGenerationSettings().features()) for (var feature : step) {
+                var id = feature.unwrapKey().map(key -> key.location()).orElse(null);
+                if (id != null && id.getNamespace().equals("fruitsdelight")) {
+                    h.assertFalse(WildFruitPolicy.ENERGY.keySet().stream().anyMatch(n -> id.getPath().equals("tree/" + n + "_tree")),
+                            "Static fruit feature survived in " + biomes.getKey(biome) + ": " + id);
+                }
+            }
+        }
+        int plot = 0;
         var pos = h.absolutePos(new BlockPos(4, 2, 4));
         level.setBlock(pos.below(), Blocks.DIRT.defaultBlockState(), 2);
         var nativeTapering = java.util.Map.ofEntries(
@@ -43,6 +54,28 @@ public final class WildFruitGameTests {
         for (var entry : WildFruitPolicy.ENERGY.entrySet()) {
             Species tree = species(entry.getKey());
             h.assertTrue(tree.isValid(), "Missing species " + entry.getKey());
+            String family = WildFruitTrees.MOD_ID + ":" + entry.getKey();
+            h.assertTrue(tree.isCommonSpecies() && family.equals(tree.getFamily().getRegistryName().toString()),
+                    "Provider family won the tree-pack override: " + family);
+            h.assertTrue((family + "_branch").equals(ForgeRegistries.BLOCKS.getKey(tree.getFamily().getBranch().orElseThrow()).toString()),
+                    "No native fruit branch: " + family);
+            h.assertTrue(tree.doesRequireTileEntity(level, pos), "Missing production storage: " + family);
+            for (int radius = 2; radius <= 8; radius++) {
+                var shapes = com.ferreusveritas.dynamictrees.worldgen.JoCodeRegistry.getCodes(tree.getRegistryName(), radius);
+                h.assertTrue(shapes.size() == 4, "Missing or doubled crown pool: " + family + " radius " + radius);
+            }
+            var root = h.absolutePos(new BlockPos(10 + 20 * (plot % 4), 3, 10 + 20 * (plot / 4)));
+            plot++;
+            level.setBlock(root, Blocks.DIRT.defaultBlockState(), 2);
+            var generation = new com.ferreusveritas.dynamictrees.worldgen.GenerationContext(
+                    com.ferreusveritas.dynamictrees.util.LevelContext.create(level), tree, root, root.mutable(),
+                    level.getBiome(root), Direction.NORTH, 5, com.ferreusveritas.dynamictrees.util.SafeChunkBounds.ANY);
+            h.assertTrue(tree.generate(generation), "No native generation: " + family);
+            h.assertTrue(level.getBlockState(root.above()).is(tree.getFamily().getBranch().orElseThrow())
+                    && level.getBlockEntity(root) instanceof com.ferreusveritas.dynamictrees.block.entity.SpeciesBlockEntity entity
+                    && entity.getSpecies() == tree && LoadedTreeLookup.isProtected(level, root.above()),
+                    "Generated trunk, root storage or ownership missing: " + family);
+            FruitWoodChecks.verify(h, tree, entry.getKey(), root.above());
             h.assertTrue(tree.getSignalEnergy() == entry.getValue(), "Wrong energy: " + entry.getKey());
             float originalTapering = nativeTapering.get(entry.getKey());
             h.assertTrue(tree.getTapering() == originalTapering, "Worldgen/InflatorNode tapering changed: " + entry.getKey());
@@ -102,15 +135,16 @@ public final class WildFruitGameTests {
         Species apple = species("apple");
         Species oak = Species.REGISTRY.get(new ResourceLocation("dynamictrees:oak"));
         var common = oak.getFamily().getBranch().orElseThrow();
-        h.assertTrue(apple.getFamily() == oak.getFamily(), "Shared oak-family control lost its provider identity");
+        var orchard = apple.getFamily().getBranch().orElseThrow();
+        h.assertTrue(apple.getFamily() != oak.getFamily() && orchard != common, "Apple still shares ordinary oak wood");
         BlockPos ordinary = root.east(3);
         level.setBlock(root,Blocks.DIRT.defaultBlockState(),2);
         level.setBlock(ordinary,Blocks.DIRT.defaultBlockState(),2);
         apple.placeRootyDirtBlock(level,root,15);
         oak.placeRootyDirtBlock(level,ordinary,15);
-        for (int i=0;i<4;i++) common.setRadius(level,trunk.east(i),2,Direction.DOWN,2);
-        h.assertTrue(LoadedTreeLookup.isProtected(level,trunk) && LoadedTreeLookup.isProtected(level,trunk.east(3)),
-                "A genuinely connected mixed oak network must not be misidentified from either end");
+        for (int i=0;i<4;i++) (i < 2 ? orchard : common).setRadius(level,trunk.east(i),2,Direction.DOWN,2);
+        for (int i=0;i<4;i++) h.assertTrue(LoadedTreeLookup.isProtected(level,trunk.east(i)) == (i < 2),
+                "Touching apple and oak branches must retain separate owners: " + i);
         level.setBlock(trunk.east(),Blocks.AIR.defaultBlockState(),2);
         h.assertTrue(LoadedTreeLookup.isProtected(level,trunk) && !LoadedTreeLookup.isProtected(level,trunk.east(3)),
                 "An isolated ordinary root must not inherit protection or a stale cached owner");

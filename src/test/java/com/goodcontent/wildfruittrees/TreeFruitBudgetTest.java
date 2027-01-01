@@ -16,6 +16,22 @@ final class TreeFruitBudgetTest {
         assertEquals(31, data.getLong("lastTick"));
     }
 
+    @Test void elapsedGameTicksCrossReattachmentExactlyOnceAndCannotBankAHarvest() {
+        var data = new CompoundTag();
+        TreeFruitBudget.updateAvailableCredit(data, 100);
+        data = data.copy();
+        TreeFruitBudget.resetTick(data);
+        TreeFruitBudget.updateAvailableCredit(data, 2600);
+        assertEquals(ProductionRates.FRUIT_INTERVAL, data.getLong("credit"));
+        data.putLong("credit", 0);
+        TreeFruitBudget.resetTick(data);
+        TreeFruitBudget.updateAvailableCredit(data, 2600);
+        assertEquals(0, data.getLong("credit"));
+        TreeFruitBudget.resetTick(data);
+        TreeFruitBudget.updateAvailableCredit(data, 999999);
+        assertEquals(ProductionRates.MAX_CREDIT, data.getLong("credit"));
+    }
+
     @Test void reattachmentClearsOnlyTheFirstExistingTimestampAndRetainsEarnedCredit() {
         var data = new CompoundTag();
         data.putLong("credit", 300);
